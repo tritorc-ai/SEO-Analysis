@@ -2,10 +2,31 @@
 import { cfg, log } from '../config.js';
 import { needKey, sleep } from './google.js';
 
+// Pages to test: the registry, plus a rotating batch of other pages that get visits (>= PSI_MIN_SESSIONS in the latest GA4 28-day window).
+// The batch (PSI_MAX_EXTRA pages per run) takes pages never tested first (busiest first), then the oldest-tested, so every run moves on.
+// Skips file-like URLs (.bak, .pdf ...). PSI_SKIP_REGISTRY=1 tests only that batch. Pages with a Lighthouse result also get the
+// site-wide field-data fallback in the dashboard.
+export async function psiPages(db, minSessions = Number(process.env.PSI_MIN_SESSIONS || 1), maxExtra = Number(process.env.PSI_MAX_EXTRA || 200)) {
+  const siteId = cfg.siteId;
+  const registry = await db.collection('pages').find({ siteId, inRegistry: true }).project({ path: 1 }).toArray();
+  const have = new Set(registry.map((p) => p.path));
+  const rows = await db.collection('page_metrics').aggregate([
+    { $match: { siteId, source: 'ga4' } }, { $sort: { windowEnd: -1 } }, { $group: { _id: '$path', s: { $first: '$sessions' } } }
+  ]).toArray();
+  const last = new Map((await db.collection('lighthouse_runs').aggregate([{ $match: { siteId } }, { $group: { _id: '$path', at: { $max: '$runAt' } } }]).toArray()).map((r) => [r._id, +new Date(r.at)]));
+  const cand = rows.filter((r) => r._id && r._id.startsWith('/') && !have.has(r._id) && (r.s || 0) >= minSessions && !/\.(?!html?$)[a-z0-9]{2,5}$/i.test(r._id));
+  const never = cand.filter((r) => !last.has(r._id)).sort((a, b) => b.s - a.s);
+  const old = cand.filter((r) => last.has(r._id)).sort((a, b) => last.get(a._id) - last.get(b._id));
+  const extra = [...never, ...old].slice(0, maxExtra).map((r) => ({ path: r._id }));
+  return { registry, extra, untested: never.length };
+}
+
 export async function runPsi(db) {
   const key = needKey(), siteId = cfg.siteId;
-  const pages = await db.collection('pages').find({ siteId, inRegistry: true }).project({ path: 1 }).toArray();
-  if (!pages.length) throw new Error('no registry pages: run "node src/ingest.js init" first');
+  const { registry, extra, untested } = await psiPages(db);
+  if (!registry.length) throw new Error('no registry pages: run "node src/ingest.js init" first');
+  const pages = process.env.PSI_SKIP_REGISTRY === '1' ? extra : [...registry, ...extra];
+  log(`psi: ${process.env.PSI_SKIP_REGISTRY === '1' ? 0 : registry.length} registry pages + ${extra.length} other pages (${untested} other pages untested before this run)`);
   const jobs = pages.flatMap((p) => ['mobile', 'desktop'].map((s) => [p.path, s]));
   let i = 0, ok = 0, fail = 0, lastErr = '';
   const one = async ([path, strategy]) => {
