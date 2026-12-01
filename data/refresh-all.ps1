@@ -6,10 +6,10 @@ Log '=== refresh started ==='
 try {
   # 1. crawler (needs tritorc_data.json for the page registry)
   Log 'crawling pages ...'
-  & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'tritorc-crawler.ps1') *> (Join-Path $dir 'crawler.log')
+  & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'tritorc-crawler.ps1') -All -Limit 2000 *> (Join-Path $dir 'crawler.log')
   $pagesCrawled = @(Import-Csv (Join-Path $dir 'crawl_audit.csv') -Encoding UTF8).Count
   Log "crawl done: $pagesCrawled pages"
-  if ($pagesCrawled -lt 10) { throw "crawler produced only $pagesCrawled pages, stopping before the load" }
+  if ($pagesCrawled -lt 400) { throw "crawler produced only $pagesCrawled pages (expected 600+), stopping before the load" }
   # 2. export
   & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'export-to-mongo-format.ps1') | Out-Null
   Log 'export files rebuilt'

@@ -25,3 +25,4 @@ mongo_export/
 crawl_audit.csv
 crawl_issues.csv
 issues_state.json
+unreachable_pages_check.csv

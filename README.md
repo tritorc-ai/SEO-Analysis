@@ -7,10 +7,8 @@ Website performance and SEO dashboard for tritorc.com, with a MongoDB Atlas data
 | Folder | What it is |
 |---|---|
 | `dashboard/` | Single-file HTML dashboard (traffic, search, Core Web Vitals, on-page audit, issue log, page explorer, paid advertising). Charts have date ranges, day-to-year grouping and hover values; Core Web Vitals, SEO and the page explorer filter by subdirectory, country and traffic source. Loads its data from the backend API; falls back to its own browser cache when the backend is offline. |
-| `crawler/` | PowerShell on-page crawler. Scores each page 0-1 on crawl, meta, content, links, schema and other, and produces an issue log. |
-| `mongodb/` | PowerShell scripts that convert data to MongoDB import files, create indexes and load into Atlas; the daily crawl refresh. |
+| `data/` | PowerShell pipeline, all in one folder: the on-page crawler (scores each page 0-1 on crawl, meta, content, links, schema and other, writes an issue log), the MongoDB export, index and Atlas-load scripts, the daily refresh `refresh-all.ps1`, and the dashboard saver. Crawl output (CSVs, `mongo_export/`, `tritorc_data.json`) is written here and is git-ignored. |
 | `backend/` | Node.js backend: read-only API for the dashboard and daily ingest jobs for GA4, Search Console, PageSpeed, CrUX, real-user Core Web Vitals, paid advertising (Meta, Google Ads, LinkedIn), UptimeRobot and the SSL certificate. Also holds `gtm/` (web-vitals tag), `google-ads-script/` (daily export to a Sheet) and `tools/` (LinkedIn export converter, paid CSV import). |
-| `tools/` | Background saver that writes the dashboard's browser data to a local JSON file. |
 | `docs/` | MongoDB schema. |
 
 ## How the data flows
@@ -38,5 +36,4 @@ tritorc.com --> crawler --> MongoDB Atlas (audit scores and issues)
 4. Start the API with `npm start`; run ingest jobs with `npm run ingest -- all`.
 5. Open `dashboard/TRITORC_Website_SEO_Dashboard.html`.
 
-Note: the PowerShell scripts under `crawler/`, `mongodb/` and `tools/` are written to run from a single data folder
-(they read and write `tritorc_data.json`, the CSVs and `mongo_export/` next to themselves). Copy them into one working folder to use them.
+Note: the PowerShell scripts in `data/` run from that folder (they read and write `tritorc_data.json`, the CSVs and `mongo_export/` next to themselves, and use `backend/` for the Node runtime and `.env`). The daily refresh crawls every page in the live registry (`tritorc-crawler.ps1 -All`), not just the first 200.

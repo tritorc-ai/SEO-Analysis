@@ -6,6 +6,9 @@
 param(
   [string]$DataFile = (Join-Path $PSScriptRoot 'tritorc_data.json'),
   [int]$Limit = 200,
+  [switch]$OnlyNew,        # batch mode: take the full live registry from the API, crawl only pages not yet in crawl_audit.csv (priority 1 first), merge results into crawl_audit.csv
+  [switch]$All,            # full mode: take the full live registry from the API and re-crawl every page (use with a big -Limit); falls back to the saved file registry if the API is down
+  [string]$ApiState = 'http://127.0.0.1:8790/api/state',
   [int]$DelayMs = 300
 )
 $ErrorActionPreference = 'Continue'
@@ -29,6 +32,26 @@ foreach ($line in ($regText -split "`n")) {
   $g = if ($p.Count -gt 1) { $p[1].Trim() } else { 'Corporate' }
   $pr = if ($p.Count -gt 2) { $p[2].Trim() } else { '2' }
   $pages += [pscustomobject]@{ Path = $u; Group = $g; Pri = $pr }
+}
+if ($OnlyNew -or $All) {
+  try {
+  $rawApi = (Invoke-WebRequest -Uri $ApiState -UseBasicParsing -TimeoutSec 120).Content   # regex, not ConvertFrom-Json: PS 5.1 chokes on this payload
+  $mLive = [regex]::Match($rawApi, '"reg":"((?:[^"\\]|\\.)*)"')
+  if (-not $mLive.Success) { throw 'No page registry in the API response.' }
+  $live = [regex]::Unescape($mLive.Groups[1].Value)
+  $done = @{}; if (-not $All -and (Test-Path (Join-Path $dir 'crawl_audit.csv'))) { Import-Csv (Join-Path $dir 'crawl_audit.csv') -Encoding UTF8 | ForEach-Object { $done[$_.url] = 1 } }
+  $pages = @(); $seen = @{}
+  foreach ($line in ($live -split "`n")) {
+    $t = $line.Trim(); if (-not $t) { continue }
+    $p = $t -split ','; $u = $p[0].Trim(); if ($u -notmatch '^/' -or $done.ContainsKey($u) -or $seen.ContainsKey($u)) { continue }
+    if ($u -match '\s|^/\)|%20') { continue }   # junk URLs from Search Console (spaces, stray punctuation)
+    $seen[$u] = 1
+    $g = if ($p.Count -gt 1) { $p[1].Trim() } else { 'Corporate' }; $pr = if ($p.Count -gt 2) { $p[2].Trim() } else { '2' }
+    $pages += [pscustomobject]@{ Path = $u; Group = $g; Pri = $pr }
+  }
+  $pages = @($pages | Sort-Object { [int]$_.Pri })
+  Write-Host "Live registry: pages to crawl = $($pages.Count)"
+  } catch { if ($OnlyNew) { throw }; Write-Host "WARNING: live registry unavailable ($($_.Exception.Message)); using the saved file registry" }
 }
 $pages = $pages | Select-Object -First $Limit
 Write-Host "Site: $site   Pages to crawl: $($pages.Count)"
@@ -161,6 +184,12 @@ $dups = $rows | Where-Object { $_.title } | Group-Object title | Where-Object { 
 foreach ($d in $dups) { foreach ($r in $d.Group) { Add-Issue $r.url 'Duplicate title tag' 'Warning' "Same title on $($d.Count) pages" 'Make the title unique' 'Content' } }
 
 # ---- audit CSV ----
+if ($OnlyNew -and (Test-Path (Join-Path $dir 'crawl_audit.csv'))) {
+  $newUrls = @{}; foreach ($r in $rows) { $newUrls[$r.url] = 1 }
+  $keep = @(Import-Csv (Join-Path $dir 'crawl_audit.csv') -Encoding UTF8 | Where-Object { -not $newUrls.ContainsKey($_.url) })
+  $rows = @($keep) + @($rows)
+  Write-Host "Batch mode: merged $($keep.Count) earlier rows with $($newUrls.Count) new ones"
+}
 $enc = New-Object System.Text.UTF8Encoding($false)
 $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine('url,group,priority,title,kw,crawl,meta,content,links,schema,other')

@@ -1,4 +1,6 @@
 ﻿param([string[]]$Only)
+# when called via "powershell -File ... -Only a,b,c" the list arrives as ONE string; split it so the filter works
+if ($Only -and $Only.Count -eq 1 -and $Only[0] -match ",") { $Only = $Only[0] -split "," | ForEach-Object { $_.Trim() } }
 # Loads mongo_export\*.json into MongoDB Atlas. Reads MONGODB_URI / MONGODB_DB from .env. Never prints the URI.
 $ErrorActionPreference = 'Continue'   # mongoimport writes progress to stderr; failures are checked via exit codes
 $dir = $PSScriptRoot
