@@ -457,10 +457,10 @@ const ie=(id,f,v)=>{(S.ie[id]=S.ie[id]||{})[f]=v;save();go()},theme=()=>{const b
 function exportPages(){const rows=[...$$('#view table tr')].map(r=>[...r.children].map(c=>'"'+c.textContent.replace(/"/g,'""')+'"').join(',')).join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows],{type:'text/csv'}));a.download='tritorc-pages.csv';a.click()}
 // Report builders. reportParts() renders every page (except Connections, which holds settings) into detached DOM, one part per page
 // (Paid advertising once per currency), and puts the dashboard back as it was. PDF and Excel both use it.
-function reportParts(){
+function reportParts(only){
  const b=document.body,keepV=VIEW,keepTheme=b.dataset.theme,keepCsel=P().csel,curs=[...new Set((P().rows||[]).map(r=>r.cur).filter(Boolean))].sort(),out=[];
  b.dataset.theme='light';
- NAV.filter(n=>n[0]!='connect').flatMap(n=>n[0]=='paid'&&curs.length>1?curs.map(c=>[...n,c]):[n]).forEach(n=>{
+ NAV.filter(n=>n[0]!='connect'&&(!only||n[0]==only)).flatMap(n=>n[0]=='paid'&&curs.length>1?curs.map(c=>[...n,c]):[n]).forEach(n=>{
   try{if(n[3])P().csel=n[3];go(n[0]);const tp=document.createElement('template');tp.innerHTML=$('#view').innerHTML;
    const h1=tp.content.querySelector('h1');if(h1){const p=h1.previousElementSibling;if(p&&p.classList.contains('sub'))p.remove();h1.remove()}
    tp.content.querySelectorAll('label').forEach(l=>{if(l.querySelector('input,select,textarea'))l.remove()});out.push({n,tpl:tp})}
@@ -472,10 +472,10 @@ const rptTitle=n=>n[2]+(n[3]?' · '+n[3]+' accounts':'');
 // Opens the print dialog ("Save as PDF"). Open the dashboard with #report on the address to build the report without the dialog (automated checks).
 function exportPdf(noDialog){
  const b=document.body,keepTheme=b.dataset.theme,old=$('#rpt');if(old)old.remove();b.classList.remove('printing');
- const parts=reportParts(),rep=document.createElement('div'),brand=$('#brand img'),when=new Date().toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}),
+ const only=VIEW!='connect'&&!(location.hash=='#report')?VIEW:null,pageName=only?NAV.find(n=>n[0]==only)[2]:null,parts=reportParts(only),rep=document.createElement('div'),brand=$('#brand img'),when=new Date().toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}),
   src=S.demo?'demo data':S.fromDb?(S.snap?'snapshot taken '+String(S.snap).slice(0,10):'live data (MongoDB)'):'local cache';
  rep.id='rpt';
- let html=`<div class="rp-cover">${brand?`<img src="${brand.src}" alt="TRITORC" style="height:34px">`:''}<h1>Website performance &amp; SEO report</h1><div class="sub">Generated ${when} · Data through ${thru()} · ${src} · Overview window: last ${F.days} days · Paid page uses its own date range</div></div>`;
+ let html=`<div class="rp-cover">${brand?`<img src="${brand.src}" alt="TRITORC" style="height:34px">`:''}<h1>${pageName?pageName+' · ':''}Website performance &amp; SEO report</h1><div class="sub">Generated ${when} · Data through ${thru()} · ${src} · Overview window: last ${F.days} days · Paid page uses its own date range</div></div>`;
  parts.forEach(p=>{let body;
   if(p.err)body='<div class="note">This section could not be rendered: '+p.err+'</div>';
   else{p.tpl.content.querySelectorAll('table').forEach(t=>{const rows=[...t.querySelectorAll('tbody tr')];if(rows.length>25){rows.slice(10).forEach(r=>r.remove());const nt=document.createElement('div');nt.className='note';nt.textContent='Preview: first 10 of '+rows.length+' rows. The complete table is in the Excel export (Export Excel button).';t.parentNode.insertBefore(nt,t.nextSibling)}});body=p.tpl.innerHTML}
