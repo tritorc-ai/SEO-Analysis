@@ -1,0 +1,9 @@
+{
+  "name": "tritorc-auth",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sign-in service for the TRITORC SEO and Social dashboards",
+  "scripts": { "start": "node server.mjs" },
+  "dependencies": { "mongodb": "^7.8.0" }
+}
