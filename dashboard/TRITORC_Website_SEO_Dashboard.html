@@ -363,7 +363,7 @@ function alerts(){const A=[],a=win(0),w7=Object.entries(D().daily).filter(([k])=
  const pp=pages().filter(p=>p.pri==1&&cwvS(p.cwv&&p.cwv.m)=='P');if(pp.length)A.push(['Warning','CWV regression',pp.length+' priority-1 page(s) have Poor mobile Core Web Vitals']);
  const ci=issues().filter(i=>i.sev=='Critical'&&i.status!='Resolved');if(ci.length)A.push(['Critical','Critical crawler issues',ci.length+' open critical SEO issue(s)']);
  if(D().ssl){const d=Math.round((new Date(D().ssl)-TODAY)/864e5);if(d<30)A.push(['Warning','SSL certificate',`Expires in ${d} days`])}
- if(!S.demo)['ga4','gsc'].forEach(k=>{const l=S.src[k].last;if(!l||(Date.now()-new Date(l))>2*864e5)A.push(['Warning','Connector stale',k.toUpperCase()+' has not synced in the last 2 days'])});return A}
+ return A}
 /* ============ Page filters: device, traffic source, subdirectory > country > language ============ */
 let CSEC='all',CDIR='all',CLNG='all';
 const CTRYSP={gcc:'GCC (Gulf)',casp:'CASP region',exports:'Exports','en-us':'USA (older path)','de-en':'Germany (older path)','en-gcc':'GCC (older path)'};
