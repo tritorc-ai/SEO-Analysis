@@ -183,6 +183,16 @@ pre{border-radius:12px}
 #usr .bt a,#usr .bt button{flex:1;text-align:center;font:inherit;font-size:12.5px;font-weight:600;padding:7px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;text-decoration:none;white-space:nowrap}
 #usr .bt a:hover,#usr .bt button:hover{border-color:var(--accent);color:var(--accent)}
 #usr .bt .adm{flex-basis:100%;background:var(--accent);border-color:var(--accent);color:#fff}#usr .bt .adm:hover{filter:brightness(1.1);color:#fff}
+
+/* KPI cards like the Social dashboard: 4 across, sparkline, plain change text */
+#main{max-width:1440px}
+.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
+@media(max-width:1250px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.grid{grid-template-columns:1fr}}
+.grid>.card{display:flex;flex-direction:column;min-height:168px;padding:18px 22px}
+.grid>.card .v small,.grid>.card .v small.up,.grid>.card .v small.dn{background:none;padding:0;margin-left:8px;font-size:13px;font-weight:700}
+.grid>.card .sub{margin-top:auto;font-size:12px}
+.spk{display:block;width:100%;height:38px;margin:10px 0 8px}
 </style>
 </head>
 <body data-theme="light">
@@ -277,8 +287,9 @@ const T=(rs,f)=>{const v=rs.map(r=>r[f]).filter(x=>x!=null);return v.length?v.re
 const CH=(rs,c)=>{const v=rs.map(r=>r.ch&&r.ch[c]).filter(x=>x!=null);return v.length?v.reduce((a,b)=>a+b,0):null};
 const rt=(a,b,m=1)=>a==null||!b?null:a/b*m;
 function kp(rs){const u=T(rs,'users'),s=T(rs,'sessions'),i=T(rs,'impr'),n=rs.filter(r=>r.users!=null).length;return{au:u==null||!n?null:u/n,ses:s,nu:T(rs,'newU'),er:rt(T(rs,'eng'),s,100),et:rt(T(rs,'engSec'),u),org:CH(rs,'Organic Search'),paid:CH(rs,'Paid Search'),cl:T(rs,'clicks'),im:i,ctr:rt(T(rs,'clicks'),i,100),pos:rt(T(rs,'posSum'),i),sub:T(rs,'sub'),up:rt(T(rs,'upOk'),T(rs,'upN'),100),key:T(rs,'keyEv')}}
-const dl=(a,b,inv,pts)=>{if(a==null||b==null||(!pts&&!b))return'';const d=pts?a-b:(a-b)/b*100,good=inv?d<0:d>=0;return`<small class="${good?'up':'dn'}">${d>=0?'▲':'▼'} ${Math.abs(d).toFixed(pts?2:0)}${pts?' pts':'%'}</small>`};
-const card=(k,v,d,s)=>`<div class="card"><div class="k">${k}</div><div class="v">${v}${d||''}</div><div class="sub">${s||''}</div></div>`;
+const dl=(a,b,inv,pts)=>{if(a==null||b==null||(!pts&&!b))return'';const d=pts?a-b:(a-b)/b*100,good=inv?d<0:d>=0;return`<small class="${good?'up':'dn'}">${d>=0?'↗':'↘'} ${Math.abs(d).toFixed(pts?2:0)}${pts?' pts':'%'}</small>`};
+const spk=v=>{const a=(v||[]).map(x=>x==null||isNaN(x)?null:x),p=a.filter(x=>x!=null);if(p.length<2)return'<div style="height:38px;margin:10px 0 6px"></div>';const W=200,H=36,mn=Math.min(...p),mx=Math.max(...p),r=mx-mn||1,n=a.length,X=i=>i*W/(n-1),Y=x=>H-3-(x-mn)/r*(H-8),q=a.map((x,i)=>x==null?null:[X(i),Y(x)]).filter(Boolean);let d='M'+q[0][0].toFixed(1)+','+q[0][1].toFixed(1);for(let i=1;i<q.length;i++){const[x0,y0]=q[i-1],[x1,y1]=q[i],c=(x0+x1)/2;d+=' C'+c.toFixed(1)+','+y0.toFixed(1)+' '+c.toFixed(1)+','+y1.toFixed(1)+' '+x1.toFixed(1)+','+y1.toFixed(1)}return'<svg class="spk" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" aria-hidden="true"><path d="'+d+' L'+q[q.length-1][0].toFixed(1)+','+H+' L'+q[0][0].toFixed(1)+','+H+' Z" fill="var(--accent)" fill-opacity=".14"/><path d="'+d+'" fill="none" stroke="var(--accent)" stroke-width="1.75" vector-effect="non-scaling-stroke"/></svg>'},spS=(bk,fn)=>bk.map(b=>fn(kp(b.rs)));
+const card=(k,v,d,s,sp)=>`<div class="card"><div class="k">${k}</div><div class="v">${v}${d||''}</div>${sp?spk(sp):''}<div class="sub">${s||''}</div></div>`;
 const wts=()=>S.w,score=p=>{let e=0,a=0;for(const k in S.w){const v=p.chk&&p.chk[k];if(v==null)continue;e+=S.w[k]*v;a+=S.w[k]}return a?e/a*100:null};
 const med=a=>{a=a.filter(x=>x!=null).sort((x,y)=>x-y);return a.length?a[Math.floor(a.length/2)]:null};
 const cwvS=m=>!m||m.lcp==null||m.inp==null||m.cls==null?'N':(m.lcp>4||m.inp>500||m.cls>.25)?'P':(m.lcp<=2.5&&m.inp<=200&&m.cls<=.1)?'G':'NI';
@@ -409,9 +420,9 @@ const VIEWS={
 exec(){const c=kp(win(0)),p=kp(win(1)),bk=buckets(),A=alerts(),P=pages().filter(x=>x.ga&&x.ga.s!=null).sort((a,b)=>b.ga.s-a.ga.s).slice(0,6),has=win(0).length>0;
  return head('Dashboard 1','Executive overview','One view of traffic, search, conversions and availability. Changes compare with the previous period of equal length.')+demoNote()+
  (has?`<div class="card"><div class="k">Alerts</div>${A.length?A.map(a=>`<div class="al"><span class="pill ${a[0]}">${a[0]}</span><b>${a[1]}</b><span class="sub">${a[2]}</span></div>`).join(''):'<div class="sub">No alerts: all monitored checks are within thresholds.</div>'}</div>
- <div class="h">Traffic · GA4</div><div class="grid">${card('Avg daily users',num(c.au),dl(c.au,p.au),'daily users are not additive')}${card('Sessions',num(c.ses),dl(c.ses,p.ses))}${card('New users',num(c.nu),dl(c.nu,p.nu))}${card('Engagement rate',pc(c.er),dl(c.er,p.er,0,1),'engaged ÷ sessions')}${card('Avg engagement time',sec(c.et),dl(c.et,p.et),'per active user')}${card('Organic sessions',num(c.org),dl(c.org,p.org),'GA4 channel — not GSC clicks')}</div>
- <div class="h">Search · Search Console</div><div class="grid">${card('Search clicks',num(c.cl),dl(c.cl,p.cl))}${card('Impressions',num(c.im),dl(c.im,p.im))}${card('CTR',pc(c.ctr),dl(c.ctr,p.ctr,0,1),'clicks ÷ impressions')}${card('Avg position',c.pos==null?'N/A':c.pos.toFixed(1),dl(c.pos,p.pos,1),'impression-weighted')}</div>
- <div class="h">Outcomes &amp; availability</div><div class="grid">${card('Form submissions',num(c.sub),dl(c.sub,p.sub),'successful submissions · GA4 event')}${card('Uptime',c.up==null?'N/A':c.up.toFixed(2)+'%','','monitor')}</div>
+ <div class="h">Traffic · GA4</div><div class="grid">${card('Avg daily users',num(c.au),dl(c.au,p.au),'daily users are not additive',spS(bk,k=>k.au))}${card('Sessions',num(c.ses),dl(c.ses,p.ses),'',spS(bk,k=>k.ses))}${card('New users',num(c.nu),dl(c.nu,p.nu),'',spS(bk,k=>k.nu))}${card('Engagement rate',pc(c.er),dl(c.er,p.er,0,1),'engaged ÷ sessions',spS(bk,k=>k.er))}${card('Avg engagement time',sec(c.et),dl(c.et,p.et),'per active user',spS(bk,k=>k.et))}${card('Organic sessions',num(c.org),dl(c.org,p.org),'GA4 channel — not GSC clicks',spS(bk,k=>k.org))}</div>
+ <div class="h">Search · Search Console</div><div class="grid">${card('Search clicks',num(c.cl),dl(c.cl,p.cl),'',spS(bk,k=>k.cl))}${card('Impressions',num(c.im),dl(c.im,p.im),'',spS(bk,k=>k.im))}${card('CTR',pc(c.ctr),dl(c.ctr,p.ctr,0,1),'clicks ÷ impressions',spS(bk,k=>k.ctr))}${card('Avg position',c.pos==null?'N/A':c.pos.toFixed(1),dl(c.pos,p.pos,1),'impression-weighted',spS(bk,k=>k.pos))}</div>
+ <div class="h">Outcomes &amp; availability</div><div class="grid">${card('Form submissions',num(c.sub),dl(c.sub,p.sub),'successful submissions · GA4 event',spS(bk,k=>k.sub))}${card('Uptime',c.up==null?'N/A':c.up.toFixed(2)+'%','','monitor',spS(bk,k=>k.up))}</div>
  <div class="g2 gt gt1"><div><div class="h">Sessions &amp; avg daily users</div><div class="card">${ichart('x1',[{n:'Sessions',c:'#2563EB',fn:rs=>T(rs,'sessions')},{n:'Users (daily sum)',c:'#7653ED',fn:rs=>T(rs,'users')}],{dim:[1000,320]})}</div></div>
  <div><div class="h">Organic vs paid sessions</div><div class="card">${ichart('x2',[{n:'Organic',c:'#10B981',fn:rs=>CH(rs,'Organic Search')},{n:'Paid',c:'#F59E0B',fn:rs=>CH(rs,'Paid Search')}],{dim:[1000,320]})}</div></div>
  <div><div class="h">Search clicks</div><div class="card">${ichart('x3',[{n:'Clicks',c:'#2563EB',fn:rs=>T(rs,'clicks')}],{dim:[1000,320]})}<div class="sub">Last 2 days are preliminary in Search Console.</div></div></div>
@@ -435,7 +446,7 @@ seo(){const F0=fpg(false),ps=F0.ps,sc=ps.map(p=>Object.assign({p},{s:score(p)}))
 
 search(){const rs=win(0),c=kp(rs),p=kp(win(1)),bk=buckets(),Q=D().queries.map(q=>Object.assign({},q,{b:isBrand(q.q)})),br=Q.filter(q=>q.b),nb=Q.filter(q=>!q.b),sm=(a,f)=>a.reduce((s,x)=>s+x[f],0),opp=Q.filter(q=>q.i>=500&&q.p<=15&&q.c/q.i<ect(q.p)*.5).sort((a,b)=>b.i-a.i).slice(0,8),pg=pages().filter(x=>x.gsc&&x.gsc.c!=null).sort((a,b)=>b.gsc.c-a.gsc.c).slice(0,8);
  return head('Dashboard 4','Organic search','Google Search Console data. CTR and position are always recalculated from totals, never averaged.')+demoNote()+
- (rs.some(r=>r.clicks!=null)?`<div class="grid">${card('Clicks',num(c.cl),dl(c.cl,p.cl))}${card('Impressions',num(c.im),dl(c.im,p.im))}${card('CTR',pc(c.ctr),dl(c.ctr,p.ctr,0,1))}${card('Avg position',c.pos==null?'N/A':c.pos.toFixed(1),dl(c.pos,p.pos,1),'impression-weighted')}</div>
+ (rs.some(r=>r.clicks!=null)?`<div class="grid">${card('Clicks',num(c.cl),dl(c.cl,p.cl),'',spS(bk,k=>k.cl))}${card('Impressions',num(c.im),dl(c.im,p.im),'',spS(bk,k=>k.im))}${card('CTR',pc(c.ctr),dl(c.ctr,p.ctr,0,1),'',spS(bk,k=>k.ctr))}${card('Avg position',c.pos==null?'N/A':c.pos.toFixed(1),dl(c.pos,p.pos,1),'impression-weighted')}</div>
  <div class="g2"><div><div class="h">Clicks &amp; impressions</div><div class="card">${line(bk,[{n:'Clicks',c:'#2563EB',v:bk.map(b=>T(b.rs,'clicks'))}],k0)}${line(bk,[{n:'Impressions',c:'#7653ED',v:bk.map(b=>T(b.rs,'impr'))}],k0)}</div></div>
  <div><div class="h">Brand vs non-brand · 28 days</div><div class="card">${bars([{l:'Brand clicks',v:sm(br,'c')},{l:'Non-brand clicks',v:sm(nb,'c')}],num)}${bars([{l:'Brand impressions',v:sm(br,'i')},{l:'Non-brand impr.',v:sm(nb,'i')}],num)}<div class="sub" style="margin-top:8px">Brand terms (comma separated): <input value="${S.brand}" onchange="S.brand=this.value;save();go()" style="width:180px"></div></div></div></div>
  <div class="h">CTR opportunities</div><div class="card scroll"><table><tr><th>Query</th><th>Page</th><th class="n">Impressions</th><th class="n">Position</th><th class="n">CTR</th><th class="n">Typical CTR</th></tr>${opp.map(q=>`<tr><td>${q.q}</td><td>${q.page}</td><td class="n">${num(q.i)}</td><td class="n">${q.p}</td><td class="n">${pc(q.c/q.i*100)}</td><td class="n">${pc(ect(q.p)*100)}</td></tr>`).join('')||'<tr><td class="sub">None found</td></tr>'}</table></div>
