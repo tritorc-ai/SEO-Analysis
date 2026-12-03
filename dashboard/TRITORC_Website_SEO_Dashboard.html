@@ -319,7 +319,7 @@ const bkey=(d,g)=>{if(g=='d')return d;if(g=='m')return d.slice(0,7);if(g=='q')re
 const blab=(k,g)=>g=='y'?k:g=='q'?k.slice(5)+' '+k.slice(2,4):g=='m'?MN[+k.slice(5,7)-1]+' '+k.slice(2,4):(g=='w'?'w/c ':'')+(+k.slice(8))+' '+MN[+k.slice(5,7)-1]+' '+k.slice(2,4);
 function tchart(id,defs,f,src,min,dp,sel,win){TCR[id]={defs,f,src:src||dsrc,min:min||'d',dp:dp==null?null:dp,sel:!!sel,win:win||null};return`<div class="card tc" id="tc-${id}">${tcBody(id)}</div>`}
 function tcSet(id,k,v){const c=CS[id]=CS[id]||{};c[k]=v;if(k=='p'){c.from=c.to=null}if(k=='from'||k=='to')c.p=null;$('#tc-'+id).innerHTML=tcBody(id)}
-function tcBody(id){const R=TCR[id],c=CS[id]||{},all=R.src();if(!all.length)return'<div class="sub">No data yet for this chart.</div>';
+function tcBody(id){const R=TCR[id],c=CS[id]||{},all=R.src().slice().sort((x,y)=>x.date<y.date?-1:x.date>y.date?1:0);if(!all.length)return'<div class="sub">No data yet for this chart.</div>';
  const last=all[all.length-1].date,usr=c.p!=null||c.from||c.to,wn=R.win&&!usr,end=wn?R.win[1]:(c.to||last),pp=c.p!=null?c.p:(wn?-1:(R.dp!=null?R.dp:F.days));let st=wn?R.win[0]:(c.from||(pp>0?iso(addD(new Date(end),-pp+1)):all[0].date));if(st>end)st=end;
  const rows=all.filter(r=>r.date>=st&&r.date<=end),span=(new Date(end)-new Date(st))/864e5+1,auto=span<=45?'d':span<=240?'w':span<=900?'m':'q',min=GO[R.min];
  let g=c.g&&GO[c.g]>=min?c.g:R.min;const bm=new Map();rows.forEach(r=>{const k=bkey(r.date,g);(bm.get(k)||bm.set(k,[]).get(k)).push(r)});
