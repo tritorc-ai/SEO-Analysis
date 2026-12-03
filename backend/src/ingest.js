@@ -1,4 +1,6 @@
-// Usage: node --env-file=.env src/ingest.js <ga4|gsc|psi|crux|init|all>
+// Usage: node --env-file=.env src/ingest.js <ga4|gsc|psi|crux|rum|paid|uptime|init|all|live|deep>  (or several, comma separated: ga4,gsc)
+//   live = the quick jobs that keep the numbers current (ga4, gsc, rum, paid, uptime; about a minute)
+//   deep = the slow checks (psi = Lighthouse for every page, crux)
 import { cfg, log } from './config.js';
 import { getDb, closeDb } from './db.js';
 import { runGa4 } from './jobs/ga4.js';
@@ -24,7 +26,8 @@ async function runCrawlLog(db) {
 
 const JOBS = { init: runInit, ga4: runGa4, gsc: runGsc, psi: runPsi, crux: runCrux, rum: runRum, paid: runPaid, uptime: runUptime, crawllog: runCrawlLog };
 const which = process.argv[2] || 'all';
-const list = which === 'all' ? ['ga4', 'gsc', 'psi', 'crux', 'rum', 'paid', 'uptime'] : [which];
+const GROUPS = { all: ['ga4', 'gsc', 'psi', 'crux', 'rum', 'paid', 'uptime'], live: ['ga4', 'gsc', 'rum', 'paid', 'uptime'], deep: ['psi', 'crux'] };
+const list = GROUPS[which] || which.split(',').map((s) => s.trim()).filter(Boolean);
 if (!list.every((j) => JOBS[j])) { console.log('Unknown job. Use: ' + Object.keys(JOBS).join(' | ') + ' | all'); process.exit(2); }
 
 const db = await getDb();
@@ -41,5 +44,7 @@ for (const job of list) {
     await db.collection('sync_log').insertOne({ siteId: cfg.siteId, source: job === 'psi' ? 'pagespeed' : job, finishedAt: new Date(), status: 'error', error: String(e.message).slice(0, 300) });
   }
 }
+// the quick jobs run every half hour: keep the log to two weeks so the dashboard's data load stays small
+await db.collection('sync_log').deleteMany({ siteId: cfg.siteId, finishedAt: { $lt: new Date(Date.now() - 14 * 864e5) } }).catch(() => {});
 await closeDb();
 process.exit(failed ? 1 : 0);
