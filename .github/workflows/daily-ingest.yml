@@ -1,18 +1,20 @@
-name: Daily data refresh
+name: Daily deep checks
 
-# Pulls GA4, Search Console, PageSpeed, CrUX, real-user vitals, paid ads and uptime into MongoDB Atlas.
+# Once a day: the slow checks, PageSpeed (Lighthouse for every page) and CrUX. The quick data is refreshed every 30 minutes by "Live data refresh".
 # Runs in GitHub's cloud, so it works when your PC is off. Secrets: Settings > Secrets and variables > Actions.
 on:
   schedule:
     - cron: "0 1 * * *"      # 01:00 UTC = 06:30 IST
   workflow_dispatch:         # "Run workflow" button for a manual refresh
 
-concurrency: ingest
+concurrency:
+  group: deep-ingest
+  cancel-in-progress: false
 
 jobs:
   ingest:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: backend
@@ -24,8 +26,8 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - name: Run all ingest jobs
-        run: node src/ingest.js all
+      - name: Run the slow ingest jobs
+        run: node src/ingest.js deep
         env:
           MONGODB_URI: ${{ secrets.MONGODB_URI }}
           MONGODB_DB: tritorc_seo
