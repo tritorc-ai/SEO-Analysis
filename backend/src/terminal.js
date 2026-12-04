@@ -3,7 +3,7 @@
 //   GET /api/terminal/<name>            -> summary: KPI cards + one table      (x-api-key)
 //   GET /api/terminal/<name>/full       -> every collection, paged             (x-api-key)
 //       ?collection=<name>&page=1&limit=500&from=YYYY-MM-DD&to=YYYY-MM-DD
-// Settings (never hard-coded): TERMINAL_API_KEY = the key callers send in "x-api-key"; TERMINAL_ORIGIN = the only browser origin allowed (CORS).
+// Settings (never hard-coded): TERMINAL_API_KEY = the key callers send in "x-api-key"; TERMINAL_ORIGIN = optional, the only browser origin allowed (CORS); empty = any origin.
 // Only the collections listed below can be read, and secrets are stripped from every row, so nothing else in the database
 // (for example the sign-in service's users and sessions) can leak through this API.
 import crypto from 'node:crypto';
@@ -51,14 +51,15 @@ const sha = (s) => crypto.createHash('sha256').update(String(s)).digest();
 const keyOk = (given) => typeof given === 'string' && given.length > 0 && crypto.timingSafeEqual(sha(given), sha(process.env.TERMINAL_API_KEY));
 
 function cors(req, res) {
-  const origin = process.env.TERMINAL_ORIGIN;
+  const origin = (process.env.TERMINAL_ORIGIN || '').replace(/\/+$/, '');
   res.setHeader('Vary', 'Origin');
-  if (origin && req.headers.origin === origin.replace(/\/+$/, '')) {   // only the configured origin, never "*"
-    res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'x-api-key, Content-Type');
-    res.setHeader('Access-Control-Max-Age', '600');
-  }
+  // TERMINAL_ORIGIN set -> only that origin may call from a browser. Unset -> any origin may (the x-api-key is still required and no cookies are used).
+  if (!origin) res.setHeader('Access-Control-Allow-Origin', '*');
+  else if (req.headers.origin === origin) res.setHeader('Access-Control-Allow-Origin', origin);
+  else return;
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'x-api-key, Content-Type');
+  res.setHeader('Access-Control-Max-Age', '600');
 }
 const send = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 

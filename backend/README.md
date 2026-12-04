@@ -37,7 +37,7 @@ Passwords, password hashes, tokens, API keys and secrets are removed from every 
 
 Settings (in `.env`, or `/etc/tritorc/api.env` on the server; see `.env.example`):
 - `TERMINAL_API_KEY` -- callers must send it in the `x-api-key` header (401 if missing or wrong; 503 while unset). Never commit it.
-- `TERMINAL_ORIGIN` -- the only browser origin allowed by CORS.
+- `TERMINAL_ORIGIN` -- optional. The only browser origin allowed by CORS; leave empty to allow any origin (the key is still required).
 
 | Endpoint | Auth | Returns |
 |---|---|---|
