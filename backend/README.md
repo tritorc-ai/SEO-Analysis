@@ -29,3 +29,29 @@ Health check: http://127.0.0.1:8790/api/health
 
 ## Setup
 Follow `SETUP_GOOGLE.md` once.
+
+## Marketing Terminal API (read-only)
+Lets the external Marketing Terminal page read everything the dashboard stores. GET only; it never writes or deletes.
+Passwords, password hashes, tokens, API keys and secrets are removed from every row, and only the dashboard's own collections can be read
+(the sign-in service's users and sessions are not reachable).
+
+Settings (in `.env`, or `/etc/tritorc/api.env` on the server; see `.env.example`):
+- `TERMINAL_API_KEY` -- callers must send it in the `x-api-key` header (401 if missing or wrong; 503 while unset). Never commit it.
+- `TERMINAL_ORIGIN` -- the only browser origin allowed by CORS.
+
+| Endpoint | Auth | Returns |
+|---|---|---|
+| `GET /api/terminal/health` | none | `{"ok":true}` |
+| `GET /api/terminal/<name>` | `x-api-key` | summary: KPI cards `k` + one table `t` (`n`, `d`, `st` g/w/b) |
+| `GET /api/terminal/<name>/full` | `x-api-key` | every collection: `{source, generatedAt, collections:{<name>:{total,page,limit,rows}}}` |
+
+`/full` accepts `?collection=<name>&page=1&limit=500` (limit max 5000) and `?from=YYYY-MM-DD&to=YYYY-MM-DD`
+(filters on each collection's main date field; collections without one ignore it). Without `collection` it returns the first page of every collection.
+`<name>` is a label echoed back as `n` / `source` (for example `seo`).
+
+```
+curl http://127.0.0.1:8790/api/terminal/health
+curl -H "x-api-key: $TERMINAL_API_KEY" http://127.0.0.1:8790/api/terminal/seo
+curl -H "x-api-key: $TERMINAL_API_KEY" "http://127.0.0.1:8790/api/terminal/seo/full?collection=ga4_daily&from=2026-11-01&to=2026-11-30&limit=100"
+curl -H "x-api-key: $TERMINAL_API_KEY" http://127.0.0.1:8790/api/terminal/seo/full
+```

@@ -4,6 +4,7 @@ import { cfg, log } from './config.js';
 import { getDb } from './db.js';
 import { buildState } from './state.js';
 import { paidFeed } from './jobs/paid.js';
+import { handleTerminal } from './terminal.js';
 
 let cache = null, cacheAt = 0, building = null;
 async function state() {
@@ -13,6 +14,8 @@ async function state() {
 }
 
 const server = http.createServer(async (req, res) => {
+  // Read-only Marketing Terminal API: has its own x-api-key check and its own CORS rule, so it is handled before everything below.
+  if ((req.url || '').split('?')[0].startsWith('/api/terminal/')) return handleTerminal(req, res, { getDb, getState: state });
   res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
