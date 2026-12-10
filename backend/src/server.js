@@ -5,6 +5,7 @@ import { getDb } from './db.js';
 import { buildState } from './state.js';
 import { paidFeed } from './jobs/paid.js';
 import { listChecklist, saveChecklist, ensureChecklistIndex } from './checklist.js';
+import { mediumDaily, mediums } from './leaddesk.js';
 
 let cache = null, cacheAt = 0, building = null, ckIndexed = false;
 async function state() {
@@ -47,6 +48,16 @@ const server = http.createServer(async (req, res) => {
         out = await saveChecklist(db, body);
       }
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(out));
+    }
+    // Medium-wise report: Lead Desk leads + ERPNext quotations/orders + paid spends, summed per day, type, team and medium (totals only)
+    if (req.method === 'GET' && url.pathname === '/api/leaddesk/medium-daily') {
+      const d = (k, dflt) => (/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get(k) || '') ? url.searchParams.get(k) : dflt);
+      const to = d('to', new Date().toISOString().slice(0, 10)), from = d('from', to.slice(0, 4) - 1 + '-04-01');
+      const out = await mediumDaily(await getDb(), from <= to ? from : to, from <= to ? to : from);
+      res.writeHead(out.error ? 503 : 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(out));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/leaddesk/mediums') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(await mediums()));
     }
     // Paid advertising feed for the dashboard's "Feed URL" field: /api/paid/feed?platform=google|linkedin|meta&days=90
     if (req.method === 'GET' && url.pathname === '/api/paid/feed') {
