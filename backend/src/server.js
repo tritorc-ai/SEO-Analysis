@@ -4,8 +4,9 @@ import { cfg, log } from './config.js';
 import { getDb } from './db.js';
 import { buildState } from './state.js';
 import { paidFeed } from './jobs/paid.js';
+import { listChecklist, saveChecklist, ensureChecklistIndex } from './checklist.js';
 
-let cache = null, cacheAt = 0, building = null;
+let cache = null, cacheAt = 0, building = null, ckIndexed = false;
 async function state() {
   if (cache && Date.now() - cacheAt < 60_000) return cache;
   if (!building) building = (async () => { try { cache = await buildState(await getDb()); cacheAt = Date.now(); return cache; } finally { building = null; } })();
@@ -14,7 +15,7 @@ async function state() {
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.setHeader('Access-Control-Allow-Private-Network', 'true');
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
@@ -33,6 +34,19 @@ const server = http.createServer(async (req, res) => {
       if (url.searchParams.get('fresh') === '1') cache = null;
       const s = await state();
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(s));
+    }
+    // SEO checklist: GET returns every saved tick; POST {items:[{page,item,mode,done,note,by,at}]} saves changes (newest wins).
+    if (url.pathname === '/api/seo-checklist' && (req.method === 'GET' || req.method === 'POST')) {
+      const db = await getDb();
+      if (!ckIndexed) { await ensureChecklistIndex(db); ckIndexed = true; }
+      let out;
+      if (req.method === 'GET') out = await listChecklist(db);
+      else {
+        let raw = ''; for await (const c of req) { raw += c; if (raw.length > 512_000) { res.writeHead(413, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'too large' })); } }
+        let body; try { body = JSON.parse(raw || '{}'); } catch { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'bad json' })); }
+        out = await saveChecklist(db, body);
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(out));
     }
     // Paid advertising feed for the dashboard's "Feed URL" field: /api/paid/feed?platform=google|linkedin|meta&days=90
     if (req.method === 'GET' && url.pathname === '/api/paid/feed') {
