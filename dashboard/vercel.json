@@ -5,7 +5,8 @@
     { "source": "/", "destination": "/api/gate?r=page" },
     { "source": "/api/state", "destination": "/api/gate?r=state" },
     { "source": "/api/paid/feed", "destination": "/api/gate?r=feed" },
-    { "source": "/api/seo-checklist", "destination": "/api/gate?r=checklist" }
+    { "source": "/api/seo-checklist", "destination": "/api/gate?r=checklist" },
+    { "source": "/api/code", "destination": "/api/gate?r=code" }
   ],
   "functions": {
     "api/gate.js": { "maxDuration": 60, "includeFiles": "TRITORC_Website_SEO_Dashboard.html" }

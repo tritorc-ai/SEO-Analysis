@@ -34,11 +34,11 @@ module.exports = async (req, res) => {
     return res.end(html);
   }
 
-  if (route === 'state' || route === 'feed' || route === 'checklist') {
+  if (route === 'state' || route === 'feed' || route === 'checklist' || route === 'code') {
     if (!BACKEND_URL || !API_TOKEN) return fail(res, 500, 'BACKEND_URL / API_TOKEN are not set on Vercel');
     url.searchParams.delete('r');
     const qs = url.searchParams.toString();
-    const target = BACKEND_URL.replace(/\/+$/, '') + ({ state: '/api/state', feed: '/api/paid/feed', checklist: '/api/seo-checklist' })[route] + (qs ? '?' + qs : '');
+    const target = BACKEND_URL.replace(/\/+$/, '') + ({ state: '/api/state', feed: '/api/paid/feed', checklist: '/api/seo-checklist', code: '/api/code' })[route] + (qs ? '?' + qs : '');
     const post = route === 'checklist' && req.method === 'POST';
     let reqBody;
     if (post) { const parts = []; for await (const c of req) parts.push(c); reqBody = Buffer.concat(parts); }

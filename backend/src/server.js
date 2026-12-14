@@ -6,6 +6,7 @@ import { buildState } from './state.js';
 import { paidFeed } from './jobs/paid.js';
 import { listChecklist, saveChecklist, ensureChecklistIndex } from './checklist.js';
 import { mediumDaily, mediums } from './leaddesk.js';
+import { inspectIssue, githubConfigured } from './github.js';
 
 let cache = null, cacheAt = 0, building = null, ckIndexed = false;
 async function state() {
@@ -64,6 +65,15 @@ const server = http.createServer(async (req, res) => {
       if (cfg.paid.feedToken && req.headers.authorization !== 'Bearer ' + cfg.paid.feedToken) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'unauthorized' })); }
       const platform = url.searchParams.get('platform'), feed = await paidFeed(await getDb(), /^(google|linkedin|meta)$/.test(platform || '') ? platform : null, +url.searchParams.get('days') || 90);
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(feed));
+    }
+    // Website code behind an SEO issue / checklist parameter: /api/code?url=/about-us&type=Missing%20H1  (read-only, from the GitHub repo in GITHUB_REPO)
+    if (req.method === 'GET' && url.pathname === '/api/code') {
+      const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=60' }); res.end(JSON.stringify(o)); };
+      if (!githubConfigured()) return send(503, { error: 'GITHUB_TOKEN is not set on the backend. See backend/SETUP_GITHUB.md.', setup: true });
+      const u = url.searchParams.get('url') || '', t = url.searchParams.get('type') || '';
+      if (u.length > 300 || t.length > 200) return send(400, { error: 'url or type too long' });
+      try { return send(200, await inspectIssue(u, t, url.searchParams.get('site') === '1')); }
+      catch (e) { log('github error:', e.message); return send(e.status === 401 || e.status === 403 ? 502 : 500, { error: e.message }); }
     }
     res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not found' }));
   } catch (e) {
