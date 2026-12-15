@@ -1196,22 +1196,27 @@ function ppFixPick(n){const x=PPM,f=x&&x.items[n];if(!f)return;const u=x.u;ppFix
 document.addEventListener('keydown',e=>{if(e.key=='Escape'&&PPM&&!FX)ppFixClose()});
 // Checklist for one page, in a side panel (you stay on the page you are on). The full checklist is one click away.
 let PCK=null;
-async function ppCk(u){PCK={u,show:'pend',list:[],load:true};pckDraw();try{await ckLoad()}catch(e){}if(PCK&&PCK.u==u){PCK.load=false;pckDraw()}}
+async function ppCk(u){PCK={u,tab:'issues',show:'pend',list:[],load:true};pckDraw();try{await ckLoad()}catch(e){}if(PCK&&PCK.u==u){PCK.load=false;pckDraw()}}
 function ppCkFull(u){const K=CKS();K.url=u;K.scope='p';K.show='pend';K.cat='all';if(!ckInReg(u,K.region))K.region='all';save();pckClose();go('seochk')}
 function pckClose(){PCK=null;pckDraw()}
 function pckShow(v){PCK.show=v;pckDraw()}
+function pckTab(t){PCK.tab=t;pckDraw()}
+const pckIss=()=>issues().filter(i=>i.url==PCK.u.split('?')[0]&&i.status!='Resolved').sort((a,b)=>(a.sev=='Critical'?0:1)-(b.sev=='Critical'?0:1));
+function pckIssueFix(id){const i=issues().find(x=>x.id==id);if(!i)return;fxOpen({url:i.url,type:i.type,site:!!i.site,title:(i.title||i.type)+' · '+i.url,code:i.id})}
+const pckTabs=(p,n)=>'<div><span class="seg"><button class="'+(PCK.tab=='issues'?'on':'')+'" onclick="pckTab(\'issues\')">Open issues ('+n+')</button><button class="'+(PCK.tab=='list'?'on':'')+'" onclick="pckTab(\'list\')">Checklist ('+p+' pending)</button></span></div>';
+const pckIssues=iss=>'<div class="sub">The problems the crawler found on this page. This is the same count as <b>Open issues</b> in the table.</div>'+(iss.length?iss.map(i=>'<div class="pckr"><div class="pckt"><span class="sub">'+escH(i.id)+'</span> <b>'+escH(i.type)+'</b> <span class="pill '+escH(i.sev)+'">'+escH(i.sev)+'</span> <span class="sub">'+escH(i.status)+'</span></div>'+(i.evidence?'<div class="sub">Crawler saw: '+escH(i.evidence)+'</div>':'')+(i.fix?'<div class="sub"><b>Suggested fix:</b> '+escH(i.fix)+'</div>':'')+'<div class="pcka"><button class="b" onclick="openCode(\''+escH(i.id)+'\')">View code</button><button class="b pri" onclick="pckIssueFix(\''+escH(i.id)+'\')">Fix with AI</button></div></div>').join(''):'<div class="note" style="margin:0">No open crawler issues on this page.</div>')
 function pckCode(n){const keep=CKE;CKE=PCK.list;try{ckCode(n)}finally{CKE=keep}}
 function pckFix(n){const e=PCK.list[n];if(!e)return;fxOpen({url:PCK.u,type:CKCODE[e.it.r]||e.it.t,site:false,title:e.it.t+' · '+PCK.u})}
 function pckDraw(){let m=document.getElementById('pck');if(!PCK){if(m)m.remove();return}
  if(!m){m=document.createElement('div');m.id='pck';m.className='fxd';m.setAttribute('role','dialog');m.setAttribute('aria-label','SEO checklist for this page');document.body.appendChild(m)}
- const keep=m.querySelector('.fxbody'),top=keep?keep.scrollTop:0,u=PCK.u,all=PCK.load?[]:ckEval(u,ckCtx()).filter(e=>e.it.s=='p'),done=all.filter(e=>e.done).length,vis=all.filter(e=>PCK.show=='all'||(PCK.show=='pend'?!e.done:e.done));PCK.list=vis;
+ const keep=m.querySelector('.fxbody'),top=keep?keep.scrollTop:0,u=PCK.u,all=PCK.load?[]:ckEval(u,ckCtx()).filter(e=>e.it.s=='p'),done=all.filter(e=>e.done).length,vis=all.filter(e=>PCK.show=='all'||(PCK.show=='pend'?!e.done:e.done));PCK.list=vis;const iss=PCK.load?[]:pckIss();
  const seg=[['pend','Pending ('+(all.length-done)+')'],['done','Done ('+done+')'],['all','All ('+all.length+')']].map(z=>'<button class="'+(PCK.show==z[0]?'on':'')+'" onclick="pckShow(\''+z[0]+'\')">'+z[1]+'</button>').join('');
  let last='',rows='';vis.forEach((e,i)=>{const it=e.it,a=e.a;if(it.c!=last){last=it.c;rows+='<div class="pckc">'+it.c+' · '+escH((CKCAT.find(z=>z[0]==it.c)||[])[1]||'')+'</div>'}
   rows+='<div class="pckr'+(e.done?' ok':'')+'"><div class="pckt"><span class="sub">'+escH(it.id)+'</span> <b>'+escH(it.t)+'</b> <span class="pill '+(e.done?'G':'NI')+'">'+(e.done?'Done':'Pending')+'</span></div>'
    +(a?'<div class="ev '+(a.v===true?'y':a.v===false?'x':'u')+'">'+(a.v===true?'✓':a.v===false?'✗':'•')+' '+escH(a.t)+'</div>':'<div class="ev u">No automatic check · tick by hand</div>')
    +'<div class="pcka"><button class="b" onclick="pckCode('+i+')">View code</button>'+(CKCODE[it.r]?'<button class="b pri" onclick="pckFix('+i+')">Fix with AI</button>':'')+'</div></div>'});
  m.innerHTML='<div class="fxh0"><div><div class="t">SEO checklist</div><div class="sub">'+escH(u)+'</div></div><button class="cmx" onclick="pckClose()" aria-label="Close">&#10005;</button></div>'
-  +'<div class="fxbody">'+(PCK.load?'<div class="sub">Loading&hellip;</div>':'<div class="sub">'+done+' of '+all.length+' parameters done on this page. Site-wide parameters are not listed here.</div><div><span class="seg">'+seg+'</span></div>'+(rows||'<div class="note" style="margin:0">Nothing in this view.</div>'))+'</div>'
+  +'<div class="fxbody">'+(PCK.load?'<div class="sub">Loading&hellip;</div>':pckTabs(all.length-done,iss.length)+(PCK.tab=='issues'?pckIssues(iss):'<div class="sub">'+done+' of '+all.length+' parameters done on this page. Site-wide parameters are not listed here.</div><div><span class="seg">'+seg+'</span></div>'+(rows||'<div class="note" style="margin:0">Nothing in this view.</div>')))+'</div>'
   +'<div class="fxfoot"><button class="b" onclick="ppCkFull('+ckEsc(JSON.stringify(u))+')">Open full checklist</button><span style="flex:1"></span><button class="b" onclick="pckClose()">Close</button></div>';
  const b=m.querySelector('.fxbody');if(b&&keep)b.scrollTop=top}
 document.addEventListener('keydown',e=>{if(e.key=='Escape'&&PCK&&!FX&&!CM&&!PPM)pckClose()},true);
