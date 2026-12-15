@@ -325,16 +325,17 @@ const noindex = {
     for (const f of files) lf(f.text).split('\n').forEach((l, i) => { if (/\bindex\s*:\s*false\b/.test(l) && !/^\s*\/\//.test(l)) hits.push({ path: f.path, line: i + 1, text: l.trim().slice(0, 110), layout: ctx.layoutFiles.includes(f.path) }); });
     if (!hits.length) return done(R, 'already', 'No "index: false" was found in this ' + (ctx.site ? 'site\'s layouts' : 'page\'s files') + '. If a page is still noindex, check robots.txt and the CMS page settings.', { notes: ['A noindex can also come from the CMS or an X-Robots-Tag header, which this tool does not see.'] });
     const shown = hits.slice(0, MAX_ALT);
-    const needs = shown.map((h, k) => field({ key: 'ni_' + k, label: `${h.path}, line ${h.line}`, type: 'select', required: false, value: 'Keep noindex', options: ['Keep noindex', 'Allow indexing'], help: h.text + (h.layout ? '  (layout: affects every page under it)' : ''), howTo: ['Choose "Allow indexing" only if this page should appear in Google (for example a product or service page).', 'Keep noindex for admin, thank-you, internal or duplicate pages.', 'If you are unsure, ask who owns the page before changing it.'] }));
-    const picked = shown.map((h, k) => ({ h, v: raw['ni_' + k] })).filter((z) => z.v === 'Allow indexing');
+    const one = hits.length === 1, KEEP = 'No, keep it hidden', SHOW = 'Yes, show it in Google';
+    const needs = shown.map((h, k) => field({ key: 'ni_' + k, label: one ? 'Should this page show up in Google?' : `Should this show up in Google? (${k + 1} of ${hits.length})`, type: 'select', required: false, quiet: true, value: KEEP, options: [KEEP, SHOW], help: 'Choose Yes for pages people should find (product, service, blog). Keep it hidden for admin, thank-you or internal pages.' + (h.layout ? ' This setting is shared, so it applies to every page under it.' : ''), detail: `${h.path}, line ${h.line}: ${h.text}` }));
+    const picked = shown.map((h, k) => ({ h, v: raw['ni_' + k] })).filter((z) => z.v === SHOW);
     const notes = hits.length > MAX_ALT ? [`${hits.length - MAX_ALT} more noindex lines were found; handle these first, then run it again.`] : [];
-    if (!picked.length) return done(R, 'needs_input', `${hits.length} noindex setting${hits.length > 1 ? 's' : ''} found. Nothing changes unless you choose "Allow indexing" for one.`, { needs, notes });
+    if (!picked.length) return done(R, 'needs_input', (one ? 'This page is hidden from Google (noindex). Choose below if it should show up.' : `${hits.length} settings hide pages from Google (noindex). Choose below which should show up.`), { needs, notes });
     const byFile = new Map();
     for (const z of picked) { if (!byFile.has(z.h.path)) byFile.set(z.h.path, []); byFile.get(z.h.path).push(z.h.line); }
     const pairs = [];
     for (const [p, ls] of byFile) { const f = ctx.files.find((x) => x.path === p), lines = lf(f.text).split('\n'); for (const n of ls) lines[n - 1] = lines[n - 1].replace(/\bindex\s*:\s*false\b/, 'index: true'); pairs.push({ path: p, before: f.text, after: rebuild(f.text, lines.join('\n')) }); }
     const r = makeEdits(R, pairs); if (r.error) return done(R, 'error', r.error, { needs });
-    return done(R, 'ready', `Allows indexing on ${picked.length} line${picked.length > 1 ? 's' : ''}.`, { needs, edits: r.edits, notes, warnings: picked.some((z) => z.h.layout) ? ['One of these is in a layout: indexing opens up every page under it.'] : [] });
+    return done(R, 'ready', `Lets Google show ${picked.length > 1 ? picked.length + ' pages' : 'this page'} (index: true).`, { needs, edits: r.edits, notes, warnings: picked.some((z) => z.h.layout) ? ['One of these is in a layout: indexing opens up every page under it.'] : [] });
   }
 };
 
