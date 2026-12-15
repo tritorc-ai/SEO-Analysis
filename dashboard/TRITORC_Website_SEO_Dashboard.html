@@ -687,23 +687,32 @@ async function fxOpen(ctx){const st=FX={mode:'new',ctx,inputs:{},res:null,list:[
  try{const q='url='+encodeURIComponent(ctx.url||'')+'&type='+encodeURIComponent(ctx.type)+(ctx.site?'&site=1':'');
   const [who,list,res]=await Promise.all([fxApi('GET','/whoami'),fxApi('GET','?'+q),fxApi('POST','/preview',{url:ctx.url,type:ctx.type,site:ctx.site,inputs:{}})]);
   if(FX!==st)return;st.who=who;st.list=list.items;st.res=res;st.inputs=fxDefaults(res)}catch(e){if(FX!==st)return;st.err=e.message}
- st.busy=false;fxDraw()}
+ st.busy=false;fxDraw();if(st.res&&['none','manual','error'].includes(st.res.status))fxAiLoad(st,true)}
 async function fxOpenReq(id){const st=FX={mode:'review',ctx:null,inputs:{},res:null,list:[],who:null,req:null,busy:true,err:null,msg:null,adminForm:false,rejecting:false};fxDraw();
  try{const [who,req]=await Promise.all([fxApi('GET','/whoami'),fxApi('GET','/'+id)]);if(FX!==st)return;st.who=who;st.req=req}catch(e){if(FX!==st)return;st.err=e.message}
  st.busy=false;fxDraw()}
 function fxClose(){FX=null;fxDraw();if(VIEW=='fixes')fxLoadQueue();else if(VIEW=='auto')auReload()}
-function fxFromCode(){const i=CM&&CM.i;if(!i)return;fxOpen({url:i.site?null:i.url,type:i.type,site:!!i.site,title:(i.title||i.type)+(i.site?' (whole site)':' · '+i.url),code:i.id})}
+function fxFromCode(){const i=CM&&CM.i;if(!i)return;fxOpen({url:i.site?null:i.url,type:i.type,site:!!i.site,title:(i.title||i.type)+(i.site?' (whole site)':' · '+i.url),code:i.id,evidence:i.evidence||'',tick:CM.ck?{kind:'ck',sk:CM.ck.sk,id:CM.ck.id,done:!!CM.ck.done}:{kind:'issue',id:i.id,done:i.status=='Resolved'}})}
 const fxBtn=()=>'<div style="margin-top:4px"><button class="b pri" onclick="fxFromCode()">Suggest a fix&hellip;</button> <span class="sub">Prepare the change, see the exact diff in a side panel; an admin approves it before anything is sent to GitHub.</span></div>';
 function fxIn(el){const k=el.dataset.k;FX.inputs[k]=el.value;const n=((FX.res&&FX.res.needs)||[]).find(x=>x.key==k),c=document.getElementById('fxc_'+k);if(c&&n&&n.max)c.textContent=el.value.trim().length+' characters · aim for '+n.min+'-'+n.max}
 async function fxPreview(){const st=FX;st.busy=true;st.err=null;st.msg=null;fxDraw();
  try{const r=await fxApi('POST','/preview',{url:st.ctx.url,type:st.ctx.type,site:st.ctx.site,inputs:st.inputs});if(FX!==st)return;st.res=r;(r.needs||[]).forEach(n=>{if(st.inputs[n.key]==null)st.inputs[n.key]=n.value||''})}catch(e){if(FX!==st)return;st.err=e.message}
  st.busy=false;fxDraw()}
-async function fxDraft(){const st=FX;st.busy=true;st.err=null;st.msg=null;st.aiNote=null;fxDraw();
- try{const o=st.orig||st.res,hint=[o.summary].concat(o.notes||[]).join(' ').slice(0,1200);
-  const r=await fxApi('POST','/draft',{url:st.ctx.url,type:st.ctx.type,site:st.ctx.site,hint});if(FX!==st)return;
-  if(r.status=='ready'){st.orig=st.orig||st.res;st.res=r;st.msg='Drafted by AI. Read every changed line before you submit.'}else st.aiNote=r.summary}
- catch(e){if(FX!==st)return;st.aiNote=e.message}
- st.busy=false;fxDraw()}
+async function fxAiLoad(st,cacheOnly){if(!st||FX!==st)return;const a=st.ai=st.ai||{};if(!cacheOnly){a.busy=true;a.err=null;fxDraw()}
+ try{const c=st.ctx,o=st.res,hint=o?[o.summary].concat(o.notes||[]).join(' ').slice(0,300):'';
+  const r=await fetch(API_BASE+'/api/steps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'issue',id:c.code||'',title:c.type,section:'Crawler issue',site:!!c.site,url:c.url||'',evidence:c.evidence||hint,cacheOnly:!!cacheOnly})}),j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||'HTTP '+r.status);if(j.steps)a.data=j}
+ catch(e){if(!cacheOnly)a.err=e.message==='Failed to fetch'?'Could not reach the backend.':e.message}
+ a.busy=false;if(FX===st)fxDraw()}
+function fxAiBlock(){const a=FX.ai||{},d=a.data;
+ if(d)return '<div class="note fxai"><b>AI suggested steps</b>'+(d.why?'<div class="sub">'+escH(d.why)+'</div>':'')+'<ol style="margin:6px 0 0;padding-left:20px;display:grid;gap:5px">'+d.steps.map(x=>'<li>'+escH(x)+'</li>').join('')+'</ol>'+(d.where?'<div style="margin-top:6px"><b>Where:</b> '+escH(d.where)+'</div>':'')+(d.done?'<div><b>Done when:</b> '+escH(d.done)+'</div>':'')+'<div class="sub" style="margin-top:6px">Written by AI (Groq) and saved for the team. Check it against the page before you act on it.</div></div>';
+ if(!(FX.who&&FX.who.groq))return FX.who?'<div class="sub">Fix with AI is off: add GROQ_API_KEY to the backend settings.</div>':'';
+ return '<div style="display:grid;gap:8px">'+(a.err?'<div class="note fxai" style="margin:0;border-left-color:var(--bad)">'+escH(a.err)+'</div>':'')+'<div><button class="b pri" onclick="fxAiLoad(FX,false)" '+(a.busy?'disabled':'')+' title="AI writes the steps to fix this. Uses 1 daily AI call the first time; the answer is saved for everyone.">'+(a.busy?'Writing steps…':'Fix with AI')+'</button></div></div>'}
+function fxTickBtn(){const t=FX.ctx&&FX.ctx.tick;return t?'<button class="b'+(t.done?' pri':'')+'" onclick="fxTick()">'+(t.done?'✓ Done · undo':'✓ Mark as done')+'</button>':''}
+function fxTick(){const t=FX&&FX.ctx&&FX.ctx.tick;if(!t)return;const v=!t.done;t.done=v;
+ if(t.kind=='issue'){if(v){const c=(issues().find(x=>x.id==t.id)||{}).status;t.prev=c&&c!='Resolved'?c:'Open'}ie(t.id,'status',v?'Resolved':(t.prev||'Open'))}
+ else{ckPut(t.sk,t.id,{m:'m',v:v});save();go()}
+ if(typeof PCK!='undefined'&&PCK)pckDraw();fxDraw()}
 async function fxSubmit(){const st=FX,el=document.getElementById('fxname'),name=(el?el.value:'').trim();if(!name){st.err='Type your name so the admin knows who prepared this.';fxDraw();return}
  try{localStorage.setItem('tritorc_fix_name',name)}catch(e){}
  st.busy=true;st.err=null;fxDraw();
@@ -738,8 +747,7 @@ function fxBodyNew(){const r=FX.res,c=FX.ctx;if(!r)return '';
  h+='<div class="note" style="margin:0"><b>'+escH(r.summary)+'</b>'+(r.notes&&r.notes.length?(r.status=='none'?'<details class="fxwhy" open><summary>Why is there no automatic fix?</summary>'+fxNotes(r.notes)+'</details>':fxList(r.notes)):'')+'</div>';
  if(r.status=='cms'&&r.cms)h+='<div><b>How to fix it in the CMS</b><ol style="margin:6px 0 0;padding-left:20px;display:grid;gap:4px">'+r.cms.steps.map(s=>'<li>'+escH(s)+'</li>').join('')+'</ol></div>';
  if(r.status=='manual'&&r.snippet)h+='<div><b>Add this by hand</b> <button class="b" onclick="fxCopy()">Copy</button><pre class="fxcode" id="fxsnip">'+escH(r.snippet)+'</pre></div>';
- if(['none','manual','error'].includes(r.status)&&!r.draftToken)h+=FX.who&&FX.who.groq?'<div><button class="b pri" onclick="fxDraft()" title="Groq reads this page\'s code and proposes a small change. You see the diff first; an admin must approve it. Uses 1 daily AI call.">Draft with AI</button></div>':FX.who?'<div class="sub">AI drafting is off: add GROQ_API_KEY to the backend settings.</div>':'';
- if(FX.aiNote&&!r.draftToken)h+='<div class="note fxai"><b>AI result</b><div>'+escH(String(FX.aiNote).replace(/^The AI did not propose a change:\s*/,''))+'</div></div>';
+ if(['none','manual','error'].includes(r.status)&&!r.draftToken)h+=fxAiBlock();
  if(r.needs&&r.needs.length&&['needs_input','ready','nochange','error'].includes(r.status))h+='<div style="display:grid;gap:12px"><b>What this fix needs from you</b>'+r.needs.map(fxField).join('')+'</div>';
  if(r.status=='ready'){h+='<div><b>Exact changes that would be made</b>'+(r.warnings&&r.warnings.length?'<div class="note" style="border-left-color:var(--warn)">'+fxList(r.warnings)+'</div>':'')+'<div style="display:grid;gap:10px;margin-top:6px">'+fxDiff(r.edits)+'</div></div>';
   h+='<div class="fxfld"><label for="fxname">Your name</label><input id="fxname" type="text" value="'+escH(fxSavedName()||ckMe())+'" placeholder="Who is submitting this?"></div>'}
@@ -757,7 +765,7 @@ function fxBodyReview(){const q=FX.req;if(!q)return '';
  return h}
 function fxFoot(){const s=FX,admin=s.who&&s.who.role=='admin';
  if(s.mode=='new'){const r=s.res;if(!r)return '';const can=['needs_input','ready','nochange','error'].includes(r.status)&&r.needs&&r.needs.length;
-  return (can?'<button class="b" onclick="fxPreview()">'+(r.status=='ready'?'Update preview':'Preview changes')+'</button>':'')+(r.draftToken?'<button class="b" onclick="fxDraft()">Draft again</button>':'')+(r.status=='ready'?'<button class="b pri" onclick="fxSubmit()">Submit for review</button><span class="sub grow">Does not change any code. An admin approves it first.</span>':'<span class="sub grow"></span>')+'<button class="b" onclick="fxClose()">Close</button>'}
+  return (can?'<button class="b" onclick="fxPreview()">'+(r.status=='ready'?'Update preview':'Preview changes')+'</button>':'')+fxTickBtn()+(r.status=='ready'?'<button class="b pri" onclick="fxSubmit()">Submit for review</button><span class="sub grow">Does not change any code. An admin approves it first.</span>':'<span class="sub grow"></span>')+'<button class="b" onclick="fxClose()">Close</button>'}
  const q=s.req;if(!q)return '<button class="b" onclick="fxClose()">Close</button>';
  let h='';
  if(q.status=='pending'){h=admin?(s.rejecting?'<input id="fxreason" class="grow" type="text" placeholder="Reason (shown to the team)"><button class="b" onclick="fxAct(\'reject\')">Confirm reject</button><button class="b" onclick="FX.rejecting=false;fxDraw()">Cancel</button>':'<button class="b pri" onclick="fxAct(\'approve\')">'+(q.kind=='keyword'?'Approve':'Approve &amp; open pull request')+'</button><button class="b" onclick="FX.rejecting=true;fxDraw()">Reject</button>'):'<span class="sub grow">Waiting for an admin. You can watch this review; only an admin can approve or reject it.</span>'}
@@ -1181,7 +1189,7 @@ function ppInner(){const rows=ppRows(),all=PPS.length,lbl=PP.par=='all'?'any SEO
   +(rows.length?'<div class="scroll"><table>'+th+body+'</table></div>'+(rows.length>100?'<div class="sub" style="margin-top:6px">Showing the 100 weakest of '+rows.length+'.</div>':''):'<div class="sub">No pages match. Raise the score limit or switch to All pages.</div>')}
 const ppDraw=()=>{const e=document.getElementById('pp');if(e)e.innerHTML=ppInner()};
 function ppCard(ps){PPS=ps;return'<div class="h">Pages by SEO parameter · find weak pages</div><div class="card" id="pp">'+ppInner()+'</div>'}
-// "Fix with AI": pick one of the weak areas of this page, then the fix panel opens for it (exact fix where one exists, otherwise Draft with AI)
+// "Fix with AI": pick one of the weak areas of this page, then the fix panel opens for it (exact fix where one exists, otherwise Fix with AI shows suggested steps)
 const PPFIX={crawl:[['Page set to noindex','Remove an accidental noindex'],['Canonical points elsewhere','Fix the canonical tag']],meta:[['Missing title tag','Write the page title'],['Missing meta description','Write the meta description']],content:[['Multiple H1 tags','Keep a single H1 heading'],['Thin content (<300 words)','Add more content']],links:[['Few internal links','Add internal links']],schema:[['No structured data (JSON-LD)','Add structured data (JSON-LD)'],['Images missing alt attribute','Add image alt text']],other:[['Missing social sharing tags (Open Graph)','Add social sharing tags'],['Images not lazy loaded','Lazy-load images']]};
 let PPM=null;
 function ppFix(u){const p=PPS.find(x=>x.url==u);if(!p)return;const c=p.chk||{},max=PP.max/100;let keys=PPAR.map(z=>z[0]).filter(k=>c[k]!=null&&c[k]<max);if(ppIdx(p)=='bad'&&!keys.includes('crawl'))keys.unshift('crawl');const weak=keys.length>0;if(!weak)keys=PPAR.map(z=>z[0]);
@@ -1189,7 +1197,7 @@ function ppFix(u){const p=PPS.find(x=>x.url==u);if(!p)return;const c=p.chk||{},m
 function ppFixDraw(){let m=document.getElementById('ppm');if(!PPM){if(m)m.remove();return}
  if(!m){m=document.createElement('div');m.id='ppm';m.className='cm';m.onclick=e=>{if(e.target===m)ppFixClose()};document.body.appendChild(m)}
  const x=PPM;m.innerHTML='<div class="cmb" role="dialog" aria-modal="true" style="width:min(560px,100%);height:auto;max-height:88vh"><div class="cmh"><div><b>Fix with AI</b><div class="sub">'+escH(x.u)+'</div></div><button class="cmx" onclick="ppFixClose()" aria-label="Close">&#10005;</button></div><div class="cmbody" style="padding:14px 18px;display:grid;gap:14px">'
-  +'<div class="sub">'+(x.weak?'This page scores low on the areas below. Pick what to fix.':'This page does not score low on any area, but you can still pick a fix.')+' The fix panel opens with an exact automatic fix where one exists, otherwise AI drafts a change from the real code. Nothing is published until an admin approves it.</div>'
+  +'<div class="sub">'+(x.weak?'This page scores low on the areas below. Pick what to fix.':'This page does not score low on any area, but you can still pick a fix.')+' The fix panel opens with an exact automatic fix where one exists, otherwise Fix with AI writes suggested steps. Nothing is published until an admin approves a code change.</div>'
   +x.groups.map(g=>'<div><div style="font-weight:700;margin-bottom:6px">'+escH(g.name)+(g.score!=null?' <span class="sub">score '+Math.round(g.score*100)+'</span>':'')+'</div><div style="display:flex;flex-wrap:wrap;gap:8px">'+g.fixes.map(f=>'<button class="b" onclick="ppFixPick('+f.n+')">'+escH(f.label)+'</button>').join('')+'</div></div>').join('')+'</div></div>'}
 function ppFixClose(){PPM=null;ppFixDraw()}
 function ppFixPick(n){const x=PPM,f=x&&x.items[n];if(!f)return;const u=x.u;ppFixClose();fxOpen({url:u,type:f.type,site:false,title:f.label+' · '+u})}
@@ -1201,12 +1209,15 @@ function ppCkFull(u){const K=CKS();K.url=u;K.scope='p';K.show='pend';K.cat='all'
 function pckClose(){PCK=null;pckDraw()}
 function pckShow(v){PCK.show=v;pckDraw()}
 function pckTab(t){PCK.tab=t;pckDraw()}
+function pckDone(id){const i=issues().find(x=>x.id==id);PCK.last={id,prev:i&&i.status};ie(id,'status','Resolved');pckDraw()}
+function pckUndo(){const l=PCK.last;PCK.last=null;if(l)ie(l.id,'status',l.prev&&l.prev!='Resolved'?l.prev:'Open');pckDraw()}
+function pckTickCk(n){const e=PCK.list[n];if(!e)return;ckPut(e.sk,e.it.id,{m:'m',v:!e.done});save();go();pckDraw()}
 const pckIss=()=>issues().filter(i=>i.url==PCK.u.split('?')[0]&&i.status!='Resolved').sort((a,b)=>(a.sev=='Critical'?0:1)-(b.sev=='Critical'?0:1));
-function pckIssueFix(id){const i=issues().find(x=>x.id==id);if(!i)return;fxOpen({url:i.url,type:i.type,site:!!i.site,title:(i.title||i.type)+' · '+i.url,code:i.id})}
+function pckIssueFix(id){const i=issues().find(x=>x.id==id);if(!i)return;fxOpen({url:i.url,type:i.type,site:!!i.site,title:(i.title||i.type)+' · '+i.url,code:i.id,evidence:i.evidence||'',tick:{kind:'issue',id:i.id,done:false}})}
 const pckTabs=(p,n)=>'<div><span class="seg"><button class="'+(PCK.tab=='issues'?'on':'')+'" onclick="pckTab(\'issues\')">Open issues ('+n+')</button><button class="'+(PCK.tab=='list'?'on':'')+'" onclick="pckTab(\'list\')">Checklist ('+p+' pending)</button></span></div>';
-const pckIssues=iss=>'<div class="sub">The problems the crawler found on this page. This is the same count as <b>Open issues</b> in the table.</div>'+(iss.length?iss.map(i=>'<div class="pckr"><div class="pckt"><span class="sub">'+escH(i.id)+'</span> <b>'+escH(i.type)+'</b> <span class="pill '+escH(i.sev)+'">'+escH(i.sev)+'</span> <span class="sub">'+escH(i.status)+'</span></div>'+(i.evidence?'<div class="sub">Crawler saw: '+escH(i.evidence)+'</div>':'')+(i.fix?'<div class="sub"><b>Suggested fix:</b> '+escH(i.fix)+'</div>':'')+'<div class="pcka"><button class="b" onclick="openCode(\''+escH(i.id)+'\')">View code</button><button class="b pri" onclick="pckIssueFix(\''+escH(i.id)+'\')">Fix with AI</button></div></div>').join(''):'<div class="note" style="margin:0">No open crawler issues on this page.</div>')
+const pckIssues=iss=>(PCK.last?'<div class="note" style="margin:0;border-left-color:var(--good)">'+escH(PCK.last.id)+' marked as done. <a href="#" style="color:var(--accent)" onclick="pckUndo();return false">Undo</a></div>':'')+'<div class="sub">The problems the crawler found on this page. This is the same count as <b>Open issues</b> in the table.</div>'+(iss.length?iss.map(i=>'<div class="pckr"><div class="pckt"><span class="sub">'+escH(i.id)+'</span> <b>'+escH(i.type)+'</b> <span class="pill '+escH(i.sev)+'">'+escH(i.sev)+'</span> <span class="sub">'+escH(i.status)+'</span></div>'+(i.evidence?'<div class="sub">Crawler saw: '+escH(i.evidence)+'</div>':'')+(i.fix?'<div class="sub"><b>Suggested fix:</b> '+escH(i.fix)+'</div>':'')+'<div class="pcka"><button class="b" onclick="openCode(\''+escH(i.id)+'\')">View code</button><button class="b pri" onclick="pckIssueFix(\''+escH(i.id)+'\')">Fix with AI</button><button class="b" onclick="pckDone(\''+escH(i.id)+'\')">✓ Mark as done</button></div></div>').join(''):'<div class="note" style="margin:0">No open crawler issues on this page.</div>')
 function pckCode(n){const keep=CKE;CKE=PCK.list;try{ckCode(n)}finally{CKE=keep}}
-function pckFix(n){const e=PCK.list[n];if(!e)return;fxOpen({url:PCK.u,type:CKCODE[e.it.r]||e.it.t,site:false,title:e.it.t+' · '+PCK.u})}
+function pckFix(n){const e=PCK.list[n];if(!e)return;fxOpen({url:PCK.u,type:CKCODE[e.it.r]||e.it.t,site:false,title:e.it.t+' · '+PCK.u,code:e.it.id,evidence:e.a?e.a.t:'',tick:{kind:'ck',sk:e.sk,id:e.it.id,done:!!e.done}})}
 function pckDraw(){let m=document.getElementById('pck');if(!PCK){if(m)m.remove();return}
  if(!m){m=document.createElement('div');m.id='pck';m.className='fxd';m.setAttribute('role','dialog');m.setAttribute('aria-label','SEO checklist for this page');document.body.appendChild(m)}
  const keep=m.querySelector('.fxbody'),top=keep?keep.scrollTop:0,u=PCK.u,all=PCK.load?[]:ckEval(u,ckCtx()).filter(e=>e.it.s=='p'),done=all.filter(e=>e.done).length,vis=all.filter(e=>PCK.show=='all'||(PCK.show=='pend'?!e.done:e.done));PCK.list=vis;const iss=PCK.load?[]:pckIss();
@@ -1214,7 +1225,7 @@ function pckDraw(){let m=document.getElementById('pck');if(!PCK){if(m)m.remove()
  let last='',rows='';vis.forEach((e,i)=>{const it=e.it,a=e.a;if(it.c!=last){last=it.c;rows+='<div class="pckc">'+it.c+' · '+escH((CKCAT.find(z=>z[0]==it.c)||[])[1]||'')+'</div>'}
   rows+='<div class="pckr'+(e.done?' ok':'')+'"><div class="pckt"><span class="sub">'+escH(it.id)+'</span> <b>'+escH(it.t)+'</b> <span class="pill '+(e.done?'G':'NI')+'">'+(e.done?'Done':'Pending')+'</span></div>'
    +(a?'<div class="ev '+(a.v===true?'y':a.v===false?'x':'u')+'">'+(a.v===true?'✓':a.v===false?'✗':'•')+' '+escH(a.t)+'</div>':'<div class="ev u">No automatic check · tick by hand</div>')
-   +'<div class="pcka"><button class="b" onclick="pckCode('+i+')">View code</button>'+(CKCODE[it.r]?'<button class="b pri" onclick="pckFix('+i+')">Fix with AI</button>':'')+'</div></div>'});
+   +'<div class="pcka"><button class="b" onclick="pckCode('+i+')">View code</button>'+(CKCODE[it.r]?'<button class="b pri" onclick="pckFix('+i+')">Fix with AI</button>':'')+'<button class="b" onclick="pckTickCk('+i+')">'+(e.done?'Undo done':'✓ Mark as done')+'</button></div></div>'});
  m.innerHTML='<div class="fxh0"><div><div class="t">SEO checklist</div><div class="sub">'+escH(u)+'</div></div><button class="cmx" onclick="pckClose()" aria-label="Close">&#10005;</button></div>'
   +'<div class="fxbody">'+(PCK.load?'<div class="sub">Loading&hellip;</div>':pckTabs(all.length-done,iss.length)+(PCK.tab=='issues'?pckIssues(iss):'<div class="sub">'+done+' of '+all.length+' parameters done on this page. Site-wide parameters are not listed here.</div><div><span class="seg">'+seg+'</span></div>'+(rows||'<div class="note" style="margin:0">Nothing in this view.</div>')))+'</div>'
   +'<div class="fxfoot"><button class="b" onclick="ppCkFull('+ckEsc(JSON.stringify(u))+')">Open full checklist</button><span style="flex:1"></span><button class="b" onclick="pckClose()">Close</button></div>';
