@@ -734,9 +734,9 @@ function fxDiff(edits){return edits.map(e=>'<div class="fxf"><div class="fxfh"><
  +e.hunks.map(h=>'<div class="fxh">@@ &minus;'+h.oldStart+' +'+h.newStart+' @@</div>'+h.lines.map(l=>'<div class="fxl '+(l.t=='+'?'add':l.t=='-'?'del':'')+'"><i>'+(l.o==null?'':l.o)+'</i><i>'+(l.n==null?'':l.n)+'</i><b>'+(l.t==' '?'&nbsp;':l.t)+'</b><span>'+(escH(l.s)||' ')+'</span></div>').join('')).join('')+'</div></div>').join('')}
 function fxField(n){const v=FX.inputs[n.key]==null?'':FX.inputs[n.key],k=escH(n.key),a='id="fxi_'+k+'" data-k="'+k+'" oninput="fxIn(this)"';
  const ctl=n.type=='textarea'?'<textarea '+a+' rows="3" placeholder="'+escH(n.placeholder||'')+'">'+escH(v)+'</textarea>':n.type=='select'?'<select '+a+' onchange="fxIn(this)">'+(n.options||[]).map(o=>'<option'+(o==v?' selected':'')+'>'+escH(o)+'</option>').join('')+'</select>':'<input type="text" '+a+' value="'+escH(v)+'" placeholder="'+escH(n.placeholder||'')+'">';
- return '<div class="fxfld"><label for="fxi_'+k+'">'+escH(n.label)+(n.required===false?' <span class="sub">(optional)</span>':'')+'</label>'+ctl
+ return '<div class="fxfld"><label for="fxi_'+k+'">'+escH(n.label)+(n.required===false&&!n.quiet?' <span class="sub">(optional)</span>':'')+'</label>'+ctl
   +(n.max?'<div class="sub" id="fxc_'+k+'">'+String(v).trim().length+' characters · aim for '+n.min+'-'+n.max+'</div>':'')+(n.help?'<div class="sub">'+escH(n.help)+'</div>':'')+(n.error?'<div class="err">'+escH(n.error)+'</div>':'')
-  +((n.howTo||[]).length?'<details class="fxhow"><summary>How to get this</summary><ol>'+n.howTo.map(s=>'<li>'+escH(s)+'</li>').join('')+'</ol></details>':'')+'</div>'}
+  +(n.detail?'<details class="fxhow"><summary>Technical details</summary><div class="sub" style="margin-top:4px">'+escH(n.detail)+'</div></details>':'')+((n.howTo||[]).length?'<details class="fxhow"><summary>How to get this</summary><ol>'+n.howTo.map(s=>'<li>'+escH(s)+'</li>').join('')+'</ol></details>':'')+'</div>'}
 const fxNotes=a=>!a||!a.length?'':'<ul class="fxn">'+a.map(n=>{n=String(n);const m=/^(.*automatic fix:)\s*(.+?)\.?$/.exec(n);if(!m)return '<li>'+escH(n)+'</li>';
   const it=m[2].split(/,\s*/).map(x=>x.replace(/^and\s+/,'').trim()).filter(Boolean).map(x=>x[0].toUpperCase()+x.slice(1));return '<li>'+escH(m[1])+'<ul>'+it.map(x=>'<li>'+escH(x)+'</li>').join('')+'</ul></li>'}).join('')+'</ul>';
 const fxList=a=>a&&a.length?'<ul style="margin:4px 0 0;padding-left:18px">'+a.map(x=>'<li>'+escH(x)+'</li>').join('')+'</ul>':'';
@@ -775,7 +775,7 @@ function fxFoot(){const s=FX,admin=s.who&&s.who.role=='admin';
 function fxRoleBar(){const s=FX,w=s.who;if(!w)return '';const admin=w.role=='admin';
  return '<div class="fxrole"><span>'+(admin?'<b style="color:var(--good)">Admin</b> · can approve and reject':'<b>Watcher</b> · you can prepare and read; only an admin can approve')+'</span><span style="flex:1"></span>'
   +(admin?'<button class="b" onclick="fxSignOut()">Sign out of admin</button>':!w.adminConfigured?'<span class="sub">Approval is off until FIX_ADMIN_KEY is set on the backend.</span>':s.adminForm?'<input id="fxadm" type="text" placeholder="Your name" value="'+escH(fxSavedName()||ckMe())+'"><input id="fxkey" type="password" placeholder="Admin key" onkeydown="if(event.key==\'Enter\')fxSignIn()"><button class="b" onclick="fxSignIn()">Sign in</button>':'<button class="b" onclick="FX.adminForm=true;fxDraw()">Admin sign-in</button>')+'</div>'
-  +(w.canApply?'':'<div class="fxrole" style="font-size:12px"><span class="sub">GITHUB_WRITE_TOKEN is not set: an approval is recorded, but no pull request is created yet.</span></div>')}
+  +(w.canApply||!admin?'':'<div class="fxrole" style="font-size:12px"><span class="sub">GITHUB_WRITE_TOKEN is not set: an approval is recorded, but no pull request is created yet.</span></div>')}
 function fxDraw(){let m=document.getElementById('fx');if(!FX){if(m)m.remove();return}
  const keep=m&&m.querySelector('.fxbody'),top=keep?keep.scrollTop:0,s=FX;
  if(!m){m=document.createElement('div');m.id='fx';m.className='fxd';m.setAttribute('role','dialog');m.setAttribute('aria-label','Fix review');document.body.appendChild(m)}
