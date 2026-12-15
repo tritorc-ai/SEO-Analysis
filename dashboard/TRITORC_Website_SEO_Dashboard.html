@@ -486,7 +486,10 @@ function alerts(){const A=[],a=win(0),w7=Object.entries(D().daily).filter(([k])=
  if(D().ssl){const d=Math.round((new Date(D().ssl)-TODAY)/864e5);if(d<30)A.push(['Warning','SSL certificate',`Expires in ${d} days`])}
  return A}
 /* ============ Page filters: device, traffic source, subdirectory > country > language ============ */
-let CSEC='all',CDIR='all',CLNG='all';
+let CSEC='all',CDIR='all',CLNG='all',CTYP='all';
+// PPC pages = campaign landing pages: the URL has a folder like /lp/, /ppc/, /landing/, /campaign/, /promo/, /offer/, or the page is in the 'Lead gen' group. Everything else is Website.
+const isPpc=p=>p.group=='Lead gen'||/(^|\/)(lp|ppc|landing|landing-pages?|campaigns?|promo|promotions?|offers?|lead-gen)(\/|-|$)/i.test(String(p.url||'').split('?')[0]);
+const typOk=p=>CTYP=='all'||(CTYP=='ppc')==isPpc(p);
 const CTRYSP={gcc:'GCC (Gulf)',casp:'CASP region',exports:'Exports','en-us':'USA (older path)','de-en':'Germany (older path)','en-gcc':'GCC (older path)'};
 const isCtry=d=>/^[a-z]{2}$/.test(d)||d in CTRYSP;
 const ctryName=d=>{if(d=='global')return'Global (no country prefix)';if(CTRYSP[d])return CTRYSP[d];try{return new Intl.DisplayNames(['en'],{type:'region'}).of(d.toUpperCase())||d}catch(e){return d}};
@@ -495,7 +498,7 @@ const segs=p=>p.url.split('/').filter(Boolean);
 const cOf=p=>{const d=segs(p)[0]||'';return isCtry(d)?d:'global'};
 const lOf=p=>{const s=segs(p);return isCtry(s[0]||'')&&s[1]&&/^[a-z]{2}$/.test(s[1])?s[1]:''};
 const secOf=p=>{const s=segs(p);let i=0;if(isCtry(s[0]||'')){i=1;if(lOf(p))i=2}return s[i]||'(home)'};
-const srcOk=p=>CSRC=='org'?(p.ga&&p.ga.org)>0:CSRC=='paid'?(p.ga&&p.ga.paid)>0:true;
+const srcOk=p=>typOk(p)&&(CSRC=='org'?(p.ga&&p.ga.org)>0:CSRC=='paid'?(p.ga&&p.ga.paid)>0:true);
 function pgFilters(pS,showDev){
  const secN={};pS.forEach(p=>{const k=secOf(p);secN[k]=(secN[k]||0)+1});
  const inSec=p=>CSEC=='all'||(CSEC=='__other'?secN[secOf(p)]==1:secOf(p)==CSEC),pSec=pS.filter(inSec);
@@ -509,8 +512,9 @@ function pgFilters(pS,showDev){
  const cEnt=Object.entries(cN).sort((a,b)=>(a[0]=='global')-(b[0]=='global')||b[1]-a[1]);
  const cSel=`<select onchange="CDIR=this.value;CLNG='all';go()">${o('all','All countries ('+pSec.length+')',CDIR)}${cEnt.map(([c,n])=>o(c,ctryName(c)+(c=='global'?'':' · /'+c)+' ('+n+')',CDIR)).join('')}${CDIR!='all'&&!cN[CDIR]?o(CDIR,ctryName(CDIR)+' (0)',CDIR):''}</select>`;
  const lgs=Object.entries(lgN).sort((a,b)=>b[1]-a[1]),lgSel=lgs.length?`<div class="fg"><label>3 · Language</label><select onchange="CLNG=this.value;go()">${o('all','All languages',CLNG)}${lgs.map(([l,n])=>o(l,lngName(l)+' · '+l+' ('+n+')',CLNG)).join('')}</select></div>`:'';
- const dirty=CSRC!='all'||CSEC!='all'||CDIR!='all'||CLNG!='all';
- return{ok,html:(n,tot)=>`<div class="fbar">${showDev?`<div class="fg"><label>Device</label>${segB([['m','Mobile'],['d','Desktop']],DEV,v=>`DEV='${v}';go()`)}</div>`:''}<div class="fg"><label>Traffic source</label>${segB([['all','All traffic'],['org','Organic'],['paid','Paid']],CSRC,v=>`CSRC='${v}';go()`)}</div><div class="fg"><label>1 · Subdirectory</label>${secSel}</div><div class="fg"><label>2 · Country within it</label>${cSel}</div>${lgSel}<div class="fg fr"><span class="fcount"><b>${n}</b> of ${tot} pages</span>${dirty?`<button class="b" onclick="CSRC='all';CSEC='all';CDIR='all';CLNG='all';go()">Reset filters</button>`:''}</div></div>`}}
+ const allP=pages(),nPpc=allP.filter(isPpc).length;
+ const dirty=CTYP!='all'||CSRC!='all'||CSEC!='all'||CDIR!='all'||CLNG!='all';
+ return{ok,html:(n,tot)=>`<div class="fbar"><div class="fg"><label>Page type</label>${segB([['all','All pages ('+allP.length+')'],['web','Website ('+(allP.length-nPpc)+')'],['ppc','PPC pages ('+nPpc+')']],CTYP,v=>`CTYP='${v}';CSEC='all';CDIR='all';CLNG='all';go()`)}</div>${showDev?`<div class="fg"><label>Device</label>${segB([['m','Mobile'],['d','Desktop']],DEV,v=>`DEV='${v}';go()`)}</div>`:''}<div class="fg"><label>Traffic source</label>${segB([['all','All traffic'],['org','Organic'],['paid','Paid']],CSRC,v=>`CSRC='${v}';go()`)}</div><div class="fg"><label>1 · Subdirectory</label>${secSel}</div><div class="fg"><label>2 · Country within it</label>${cSel}</div>${lgSel}<div class="fg fr"><span class="fcount"><b>${n}</b> of ${tot} pages</span>${dirty?`<button class="b" onclick="CTYP='all';CSRC='all';CSEC='all';CDIR='all';CLNG='all';go()">Reset filters</button>`:''}</div></div>`}}
 const cwvFilters=pS=>pgFilters(pS,true);
 function fpg(showDev){const ps0=pages(),pS=ps0.filter(srcOk),fl=pgFilters(pS,showDev),ps=pS.filter(fl.ok);
  return{ps0,pS,fl,ps,bar:()=>fl.html(ps.length,ps0.length)+(CSRC=='paid'&&!ps0.some(p=>p.ga&&p.ga.paid!=null)?'<div class="note">Paid split not loaded yet: run the GA4 sync.</div>':''),okU:u=>{const p=D().pages[u]||{url:u};return srcOk(p)&&fl.ok(p)}}}
@@ -526,7 +530,7 @@ exec(){const c=kp(win(0)),p=kp(win(1)),bk=buckets(),A=alerts(),P=pages().filter(
  <div><div class="h">Search clicks</div><div class="card">${ichart('x3',[{n:'Clicks',c:'#2563EB',fn:rs=>T(rs,'clicks')}],{dim:[1000,320]})}<div class="sub">Last 2 days are preliminary in Search Console.</div></div></div>
  <div><div class="h">Top landing pages · last 28 days</div><div class="card">${P.map((x,i)=>`<div class="row"><span>${i+1}. ${x.url} <span class="sub">${x.group}</span></span><b>${num(x.ga.s)}</b></div>`).join('')||'<div class="sub">No data</div>'}</div></div></div>${trends()}`:empty('No data yet — connect Google Analytics 4 and Search Console under <b>Connections</b>.'))},
 
-cwv(){const ps0=pages(),hasPaid=ps0.some(p=>p.ga&&p.ga.paid!=null),pS=CSRC=='org'?ps0.filter(p=>(p.ga&&p.ga.org)>0):CSRC=='paid'?ps0.filter(p=>(p.ga&&p.ga.paid)>0):ps0,fl=cwvFilters(pS),ps=pS.filter(fl.ok),st=p=>cwvS(p.cwv&&p.cwv[DEV]),el=ps.filter(p=>st(p)!='N'),pass=el.filter(p=>st(p)=='G').length,cnt=k=>ps.filter(p=>st(p)==k).length,lab=ps.map(p=>p.lh&&p.lh[DEV]&&p.lh[DEV].p).filter(x=>x!=null),cl=(v,g,pr)=>v==null?'N/A':`<span class="${v<=g?'up':v>pr?'dn':''}">${v}</span>`;
+cwv(){const ps0=pages(),hasPaid=ps0.some(p=>p.ga&&p.ga.paid!=null),pS=(CSRC=='org'?ps0.filter(p=>(p.ga&&p.ga.org)>0):CSRC=='paid'?ps0.filter(p=>(p.ga&&p.ga.paid)>0):ps0).filter(typOk),fl=cwvFilters(pS),ps=pS.filter(fl.ok),st=p=>cwvS(p.cwv&&p.cwv[DEV]),el=ps.filter(p=>st(p)!='N'),pass=el.filter(p=>st(p)=='G').length,cnt=k=>ps.filter(p=>st(p)==k).length,lab=ps.map(p=>p.lh&&p.lh[DEV]&&p.lh[DEV].p).filter(x=>x!=null),cl=(v,g,pr)=>v==null?'N/A':`<span class="${v<=g?'up':v>pr?'dn':''}">${v}</span>`;
  return head('Dashboard 2','Core Web Vitals &amp; speed','Real-user field data (CrUX, rolling 28 days, 75th percentile) and lab data (Lighthouse) are kept apart.')+demoNote()+
  `${fl.html(ps.length,ps0.length)}${CSRC=='paid'&&!hasPaid?'<div class="note">Paid split not loaded yet: run the GA4 sync.</div>':''}
  <div class="grid">${card('CWV pass rate · field',el.length?pc(pass/el.length*100):'N/A','',`${el.length} of ${ps.length} pages eligible (${ps.length?Math.round(el.length/ps.length*100):0}% coverage)`)}${card('Good',cnt('G'))}${card('Needs improvement',cnt('NI'))}${card('Poor',cnt('P'))}${card('Insufficient field data',cnt('N'),'','not counted in pass rate')}${card('Avg Lighthouse performance · lab',lab.length?Math.round(lab.reduce((a,b)=>a+b,0)/lab.length):'N/A','','0–100, synthetic')}</div>
