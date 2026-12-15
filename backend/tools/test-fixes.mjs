@@ -426,6 +426,14 @@ await t('steps: bad input and unusable AI answers are reported, not saved', asyn
   const key = cfg.groq.key; cfg.groq = { ...cfg.groq, key: undefined }; const off = await stp({ title: 'Yet another parameter' }); cfg.groq = { ...cfg.groq, key };
   assert.equal(off.code, 503); assert.match(off.j.error, /GROQ_API_KEY/);
 });
+await t('steps: a crawler issue gets developer steps with the page, and is cached apart from checklist items', async () => {
+  g3.reply = { why: 'Wrong canonical splits ranking.', steps: ['Open the page metadata for this route.', 'Set the canonical to this page URL.', 'View source and confirm one canonical tag.'], where: 'Page metadata or CMS', done: 'View source shows one correct canonical.' };
+  const n0 = g3.n, a = await stp({ kind: 'issue', id: 'ISS-1', title: 'Canonical points elsewhere', url: '/mx/es/product/x', site: false, evidence: 'canonical a vs page b' });
+  assert.equal(a.code, 200, JSON.stringify(a.j)); assert.equal(a.j.cached, false); assert.equal(g3.n, n0 + 1);
+  const p = g3.seen.messages; assert.ok(p[0].content.includes('Next.js')); assert.ok(p[1].content.includes('/mx/es/product/x')); assert.ok(p[1].content.startsWith('Crawler issue'));
+  assert.equal((await stp({ kind: 'issue', title: 'Canonical points elsewhere', cacheOnly: true })).j.steps.length, 3);
+  assert.equal((await stp({ title: 'Canonical points elsewhere', cacheOnly: true })).j.steps, null);
+});
 cfg.groq = noGroq; g3.close();
 
 gh.close(); api.close(); fs.rmSync(tmp, { recursive: true, force: true });
