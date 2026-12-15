@@ -52,5 +52,5 @@ export const dayDate = (s) => new Date(s + 'T00:00:00Z');
 // Fix review: only an admin (holding this key) can approve or reject a proposed code change. Unset = nobody can approve.
 // Groq (localised keyword recommendations). Unset = the built-in glossary answers the common product terms.
 cfg.groq = { key: e.GROQ_API_KEY, model: (e.GROQ_MODEL || 'openai/gpt-oss-120b').trim(), api: (e.GROQ_API || 'https://api.groq.com/openai/v1').trim(),
-  limit: Math.max(1, parseInt(e.GROQ_DAILY_LIMIT || '15', 10) || 15), cacheMs: 6 * 3600e3, usageFile: fileURLToPath(new URL('../data/groq-usage.json', import.meta.url)) };
+  limit: Math.max(1, parseInt(e.GROQ_DAILY_LIMIT || '15', 10) || 15), cacheMs: 6 * 3600e3, usageFile: fileURLToPath(new URL('../data/groq-usage.json', import.meta.url)), stepsFile: fileURLToPath(new URL('../data/steps.json', import.meta.url)) };
 cfg.fixes = { adminKey: e.FIX_ADMIN_KEY, store: e.FIX_STORE || fileURLToPath(new URL('../data/fix-requests.json', import.meta.url)) };

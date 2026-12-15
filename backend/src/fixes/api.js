@@ -6,6 +6,8 @@ import crypto from 'node:crypto';
 import { cfg, log } from '../config.js';
 import { codeContext, githubConfigured } from '../github.js';
 import { runRecipe } from './recipes.js';
+import { draftFix } from './draft.js';
+import { getSteps } from '../steps.js';
 import { suggestLocal, MARKETS, findMarket } from '../keywords.js';
 import { lineDiff } from './text.js';
 import { listRequests, getRequest, createRequest, updateRequest } from './store.js';
@@ -22,6 +24,12 @@ async function readBody(req) {
   let raw = ''; for await (const c of req) { raw += c; if (raw.length > 64_000) throw bad('request too large', 413); }
   try { return JSON.parse(raw || '{}'); } catch { throw bad('bad json'); }
 }
+
+// AI drafts wait here (not in the browser) between "Draft with AI" and "Submit for review", so what is submitted is exactly what was validated and shown.
+const drafts = new Map();
+const DRAFT_TTL = 15 * 60 * 1000;
+const draftKey = (site, url, type) => (site ? '*' : url) + '|' + type;
+function putDraft(key, d) { const now = Date.now(); for (const [t, v] of drafts) if (now - v.at > DRAFT_TTL) drafts.delete(t); if (drafts.size >= 100) drafts.delete(drafts.keys().next().value); const token = crypto.randomBytes(12).toString('hex'); drafts.set(token, { key, d, at: now }); return token; }
 
 const editView = (e) => ({ path: e.path, ...lineDiff(e.before, e.after) });
 const summary = (r) => ({ id: r.id, kind: r.kind || 'fix', status: r.status, createdAt: r.createdAt, by: r.by, ctx: r.ctx, recipe: r.recipe, summary: r.summary, files: r.edits.map((e) => e.path), pr: r.pr || null, decision: r.decision || null, applied: r.applied || null });
@@ -40,11 +48,14 @@ async function context(body) {
 // Returns true when the request was one of ours.
 export async function handleFixes(req, res, url) {
   const p = url.pathname;
-  if (!p.startsWith('/api/fixes') && !p.startsWith('/api/keywords')) return false;
+  if (!p.startsWith('/api/fixes') && !p.startsWith('/api/keywords') && p !== '/api/steps') return false;
   try {
     const role = roleOf(req);
 
-    if (req.method === 'GET' && p === '/api/fixes/whoami') return json(res, 200, { role, adminConfigured: !!cfg.fixes.adminKey, canApply: canApply(), repo: cfg.github.repo, base: cfg.github.branch }), true;
+    if (req.method === 'GET' && p === '/api/fixes/whoami') return json(res, 200, { role, adminConfigured: !!cfg.fixes.adminKey, canApply: canApply(), groq: !!cfg.groq.key, repo: cfg.github.repo, base: cfg.github.branch }), true;
+
+    // ---- how-to steps for checklist rows that are not website code (AI once per parameter, then saved) ----
+    if (req.method === 'POST' && p === '/api/steps') return json(res, 200, await getSteps(await readBody(req))), true;
 
     // ---- localised keywords: anyone can ask for suggestions or recommend one; only an admin can approve it ----
     if (req.method === 'GET' && p === '/api/keywords/markets') return json(res, 200, { markets: MARKETS.map(([country, countryName, language, languageName]) => ({ country, countryName, language, languageName })), groq: !!cfg.groq.key }), true;
@@ -89,6 +100,16 @@ export async function handleFixes(req, res, url) {
       return json(res, 200, { ...strip(r), target: { path: ctx.path, pageFile: ctx.pageFile, layouts: ctx.layoutFiles, repo: ctx.repo, branch: ctx.branch, site } }), true;
     }
 
+    // ---- AI draft for rows without an exact recipe (1 Groq call; nothing is saved or sent) ----
+    if (req.method === 'POST' && p === '/api/fixes/draft') {
+      const body = await readBody(req), { type, site, ctx, url: u } = await context(body), r0 = runRecipe(ctx, type, {});
+      if (['ready', 'needs_input', 'nochange'].includes(r0.status)) throw bad('This issue already has an exact automatic fix. Use that instead of an AI draft.', 409);
+      if (r0.status === 'cms') throw bad('This one is edited in the CMS, so there is no website code for the AI to change.', 409);
+      if (r0.status === 'already') throw bad('The code already looks right, so there is nothing to draft.', 409);
+      const d = await draftFix(ctx, { type, hint: clean(body.hint, 1200) || r0.summary });
+      return json(res, 200, d.status === 'ready' ? { ...strip(d), draftToken: putDraft(draftKey(site, u, type), d) } : strip(d)), true;
+    }
+
     if (req.method === 'GET' && p === '/api/fixes') {
       const q = url.searchParams, u = clean(q.get('url'), 300), t = clean(q.get('type'), 200), st = clean(q.get('status'), 20), site = q.get('site') === '1';
       let items = await listRequests();
@@ -98,8 +119,13 @@ export async function handleFixes(req, res, url) {
     }
 
     if (req.method === 'POST' && p === '/api/fixes') {
-      const body = await readBody(req), { type, site, inputs, ctx } = await context(body);
-      const r = runRecipe(ctx, type, inputs);
+      const body = await readBody(req), { type, site, inputs, ctx, url: u } = await context(body);
+      let r;
+      if (body.draft) {
+        const dr = drafts.get(String(body.draft));
+        if (!dr || Date.now() - dr.at > DRAFT_TTL || dr.key !== draftKey(site, u, type)) throw bad('This AI draft has expired. Click Draft with AI again.', 410);
+        r = dr.d; drafts.delete(String(body.draft));
+      } else r = runRecipe(ctx, type, inputs);
       if (r.status !== 'ready') return json(res, 400, { error: 'This fix is not ready to submit: ' + r.summary, result: strip(r) }), true;
       const by = clean(body.by, 80) || 'Unnamed';
       const rec = await createRequest({ status: 'pending', by, ctx: { url: site ? null : ctx.url, type, site, repo: ctx.repo, base: ctx.branch }, recipe: r.recipe, inputs, summary: r.summary, warnings: r.warnings, notes: r.notes, edits: r.edits.map(({ path, before, after }) => ({ path, before, after })) });

@@ -1,9 +1,8 @@
 // Localised keyword recommendations: an English keyword -> what buyers in a given country actually type, in their own language.
 // With GROQ_API_KEY set the suggestions come from Groq (broad, region-aware). Without it, a small built-in glossary of TRITORC's product terms
 // answers the common ones. Either way nothing is saved from here: a person picks a term and an admin approves it (see fixes/api.js).
-import fs from 'node:fs';
-import path from 'node:path';
 import { cfg } from './config.js';
+import { used, bump, resetUsage } from './llm.js';
 
 // [country code, country, language code, language]
 export const MARKETS = [
@@ -99,21 +98,9 @@ async function groq(keyword, m) {
   return { keywords, regionNote: clean(o.regionNote, 400) };
 }
 
-// Safety cap on paid calls: repeated searches are answered from a cache, and Groq is called at most cfg.groq.limit times a day.
+// Safety cap on paid calls: repeated searches are answered from a cache, and Groq is called at most cfg.groq.limit times a day (counter shared with llm.js).
 const cache = new Map();
-let mem = { d: '', n: 0 };
-const today = () => new Date().toISOString().slice(0, 10);
-export const resetGroqUsage = () => { mem = { d: '', n: 0 }; cache.clear(); };
-function used(g) {
-  let n = mem.d === today() ? mem.n : 0;
-  if (g.usageFile) { try { const j = JSON.parse(fs.readFileSync(g.usageFile, 'utf8')); if (j.day === today()) n = Math.max(n, j.n); } catch { /* no file yet */ } }
-  return n;
-}
-function bump(g) {
-  const n = used(g) + 1; mem = { d: today(), n };
-  if (g.usageFile) { try { fs.mkdirSync(path.dirname(g.usageFile), { recursive: true }); fs.writeFileSync(g.usageFile, JSON.stringify({ day: today(), n })); } catch { /* counting still works in memory */ } }
-  return n;
-}
+export const resetGroqUsage = () => { resetUsage(); cache.clear(); };
 
 export async function suggestLocal({ keyword, country, language }) {
   const kw = clean(keyword, 80);
