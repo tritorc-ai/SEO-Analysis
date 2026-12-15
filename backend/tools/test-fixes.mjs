@@ -353,6 +353,81 @@ await t('a rejected keyword is not a target; scanning prepares changes but write
   const list = (await call('GET', '/api/fixes')).j.items; assert.ok(list.some((x) => x.kind === 'keyword') && list.some((x) => x.kind === 'fix'));
 });
 cfg.groq = noGroq; groqSrv.close();
+
+console.log('\nAI draft (fake Groq, real validation)');
+const PG = 'app/products/page.tsx', FIND = '  return <HeroSection content={await getCms()} />;', REPL = '  return <main><HeroSection content={await getCms()} /></main>;';
+const draft = (o) => call('POST', '/api/fixes/draft', { url: '/products', type: 'Broken internal link (404)', ...o });
+const groqSrv2 = http.createServer((q, r) => { let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => { groqSrv2.seen = JSON.parse(b || '{}'); groqSrv2.n = (groqSrv2.n || 0) + 1; r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(groqSrv2.reply) } }] })); }); });
+await new Promise((r) => groqSrv2.listen(0, '127.0.0.1', r));
+const setReply = (edits, extra = {}) => { groqSrv2.reply = { summary: 'Wrap the hero in a main landmark.', edits, notes: ['check the layout'], confidence: 'medium', ...extra }; };
+cfg.groq = { key: 'GROQ-SECRET', model: 'openai/gpt-oss-120b', api: `http://127.0.0.1:${groqSrv2.address().port}`, limit: 100 };
+let dtoken;
+await t('draft: a valid AI edit becomes an ordinary diff, keeps CRLF, and shows an AI warning', async () => {
+  setReply([{ path: PG, find: FIND, replace: REPL }]);
+  const d = await draft({ hint: '3 links point to a missing page' });
+  assert.equal(d.code, 200, JSON.stringify(d.j)); assert.equal(d.j.status, 'ready'); assert.equal(d.j.recipe.id, 'ai'); assert.ok(d.j.draftToken);
+  assert.ok(d.j.edits[0].hunks[0].lines.some((l) => l.t === '+' && l.s.includes('<main>'))); assert.match(d.j.warnings[0], /AI model/); assert.match(d.j.warnings[1], /medium/);
+  assert.equal(groqSrv2.seen.model, 'openai/gpt-oss-120b'); assert.ok(groqSrv2.seen.messages[1].content.includes('HeroSection')); assert.ok(!JSON.stringify(groqSrv2.seen).includes('READ-TOKEN'));
+  dtoken = d.j.draftToken;
+});
+await t('draft: submit stores exactly what was shown (no second AI call) and still needs an admin', async () => {
+  const before = groqSrv2.n, w = store.writes.length;
+  const wrong = await call('POST', '/api/fixes', { url: '/about-us', type: 'Broken internal link (404)', inputs: {}, by: 'Priya', draft: dtoken }); assert.equal(wrong.code, 410);
+  const s = await call('POST', '/api/fixes', { url: '/products', type: 'Broken internal link (404)', inputs: {}, by: 'Priya', draft: dtoken });
+  assert.equal(s.code, 201, JSON.stringify(s.j)); assert.equal(s.j.status, 'pending'); assert.equal(s.j.recipe.id, 'ai'); assert.equal(groqSrv2.n, before); assert.equal(store.writes.length, w);
+  assert.equal((await call('POST', '/api/fixes', { url: '/products', type: 'Broken internal link (404)', inputs: {}, by: 'Priya', draft: dtoken })).code, 410);   // single use
+  assert.equal((await call('POST', `/api/fixes/${s.j.id}/approve`, {}, null)).code, 403);
+  const ok = await call('POST', `/api/fixes/${s.j.id}/approve`, { by: 'Ayesha' }, 'admin-secret'); assert.equal(ok.code, 200, JSON.stringify(ok.j)); assert.equal(ok.j.status, 'applied');
+  const branch = Object.values(store.branches).pop(); assert.ok(branch.files[PG].includes('<main>')); assert.ok(branch.files[PG].includes('\r\n') && !/[^\r]\n/.test(branch.files[PG]), 'CRLF kept');
+});
+await t('draft: bad AI output is rejected and nothing is prepared', async () => {
+  const cases = [
+    [[{ path: PG, find: 'text that is not in the file', replace: 'x' }], /not in/],
+    [[{ path: PG, find: 'a', replace: 'b' }], /times/],
+    [[{ path: 'app/secret.ts', find: 'x', replace: 'y' }], /not part of this page/],
+    [[{ path: PG, find: FIND, replace: '  eval("1"); return null;' }], /eval/],
+    [[{ path: PG, find: FIND, replace: '  return <a href="https://evil.example/x"><HeroSection content={await getCms()} /></a>;' }], /link/],
+    [[{ path: PG, find: FIND, replace: '  return <HeroSection content={await getCms()} />;;}' }], /brackets/],
+    [[], /did not propose/]
+  ];
+  for (const [edits, re] of cases) { setReply(edits); const d = await draft({}); assert.equal(d.code, 200); assert.equal(d.j.status, 'none', JSON.stringify(d.j)); assert.match(d.j.summary, re); assert.ok(!d.j.draftToken); }
+});
+await t('draft: not offered where an exact fix, the CMS or nothing-to-do applies; Groq off gives a clear message', async () => {
+  setReply([{ path: PG, find: FIND, replace: REPL }]);
+  assert.equal((await draft({ type: 'Missing meta description' })).code, 409);
+  const key = cfg.groq.key; cfg.groq = { ...cfg.groq, key: undefined };
+  const off = await draft({}); cfg.groq = { ...cfg.groq, key }; assert.equal(off.code, 503); assert.match(off.j.error, /GROQ_API_KEY/);
+  assert.equal((await call('GET', '/api/fixes/whoami')).j.groq, true);
+});
+cfg.groq = noGroq; groqSrv2.close();
+
+
+console.log('\nHow-to steps for rows that are not website code');
+const { resetSteps } = await import('../src/steps.js');
+const g3 = http.createServer((q, r) => { let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => { g3.n = (g3.n || 0) + 1; g3.seen = JSON.parse(b || '{}'); r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(g3.reply) } }] })); }); });
+await new Promise((r) => g3.listen(0, '127.0.0.1', r));
+const stp = (o) => call('POST', '/api/steps', { id: 'A10', title: 'Improve TrustRank with Public WHOIS and Domain Registration Length', section: 'The Foundation', site: true, evidence: 'No data', ...o });
+cfg.groq = { key: 'GROQ-SECRET', model: 'm', api: `http://127.0.0.1:${g3.address().port}`, limit: 100 }; resetSteps(); resetGroqUsage();
+await t('steps: nothing is saved yet, so a cache-only look makes no AI call', async () => {
+  const r = await stp({ cacheOnly: true }); assert.equal(r.code, 200); assert.equal(r.j.steps, null); assert.equal(g3.n || 0, 0);
+});
+await t('steps: the AI writes them once, they are cleaned, saved, and reused for everyone', async () => {
+  g3.reply = { why: 'A longer registration signals a stable business.', steps: ['Open the domain registrar <b>account</b>.', 'Renew the domain for 5 years or more.', 'Turn on auto-renew.', 'x'], where: 'Your domain registrar', done: 'Expiry date is 5+ years away.' };
+  const a = await stp({}); assert.equal(a.code, 200, JSON.stringify(a.j)); assert.equal(a.j.cached, false); assert.equal(a.j.steps.length, 3); assert.ok(!/[<>]/.test(a.j.steps[0]));
+  assert.ok(g3.seen.messages[1].content.includes('WHOIS')); assert.ok(!JSON.stringify(a.j).includes('GROQ-SECRET'));
+  const b = await stp({ title: 'improve trustrank with public whois and domain registration length' }); assert.equal(b.j.cached, true); assert.equal(g3.n, 1);
+  assert.equal((await stp({ cacheOnly: true })).j.steps.length, 3); assert.equal(g3.n, 1);
+});
+await t('steps: bad input and unusable AI answers are reported, not saved', async () => {
+  assert.equal((await stp({ title: 'ab' })).code, 400);
+  g3.reply = { why: 'x', steps: ['only one step here'] };
+  const r = await stp({ title: 'Some other parameter name' }); assert.equal(r.code, 502); assert.match(r.j.error, /usable steps/);
+  assert.equal((await stp({ title: 'Some other parameter name', cacheOnly: true })).j.steps, null);
+  const key = cfg.groq.key; cfg.groq = { ...cfg.groq, key: undefined }; const off = await stp({ title: 'Yet another parameter' }); cfg.groq = { ...cfg.groq, key };
+  assert.equal(off.code, 503); assert.match(off.j.error, /GROQ_API_KEY/);
+});
+cfg.groq = noGroq; g3.close();
+
 gh.close(); api.close(); fs.rmSync(tmp, { recursive: true, force: true });
 
 console.log(`\n${pass} passed, ${fail} failed\n`);
