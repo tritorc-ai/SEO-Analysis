@@ -60,6 +60,8 @@ body[data-view="pages"] #main,body[data-view="seo"] #main,body[data-view="cwv"] 
 .fxs.pending,.fxs.approved{color:var(--warn);border-color:var(--warn)}.fxs.applied{color:var(--good);border-color:var(--good)}.fxs.rejected,.fxs.failed,.fxs.stale{color:var(--bad);border-color:var(--bad)}
 .fxfld{display:grid;gap:4px}.fxfld label{font-weight:600;font-size:13px}.fxfld input,.fxfld textarea,.fxfld select{width:100%;box-sizing:border-box}
 .fxfld .err{color:var(--bad);font-size:12px}
+.cms{padding:16px 18px;display:grid;gap:10px;line-height:1.5}.cmsh{font-weight:700;font-size:15px}.cms ol{margin:0;padding-left:22px;display:grid;gap:8px}
+.fxwhy{margin-top:8px}.fxwhy summary{cursor:pointer;font-weight:600;font-size:12px;opacity:.85;outline:none}.fxwhy summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}.fxn{margin:8px 0 0;padding-left:18px;display:grid;gap:6px;font-weight:400}.fxn ul{margin:4px 0 0;padding-left:18px;display:grid;gap:2px}.fxai{margin:0;border-left-color:var(--warn)}.fxai>div{margin-top:4px;line-height:1.5}
 .fxhow{font-size:12.5px;color:var(--muted)}.fxhow summary{cursor:pointer;color:var(--accent);font-weight:600}.fxhow ol{margin:6px 0 2px;padding-left:20px;display:grid;gap:3px;color:var(--text)}
 .fxf{border:1px solid var(--border);border-radius:6px;overflow:hidden}
 .fxfh{display:flex;justify-content:space-between;gap:10px;padding:7px 10px;background:var(--surface-2);font-size:12px}.fxfh code{overflow-wrap:anywhere}
@@ -659,11 +661,11 @@ let CM=null;
 async function openCode(id,pre){const i=pre?pre.i:issues().find(x=>x.id==id);if(!i)return;const st=CM={id,i,d:null,err:null,setup:false,tab:0,load:true,prev:null,ck:pre?pre.ck:null};cmDraw();
  try{const r=await fetch(API_BASE+'/api/code?url='+encodeURIComponent(i.url)+'&type='+encodeURIComponent(i.type)+(i.site?'&site=1':'')),d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||'HTTP '+r.status);e.setup=!!d.setup;throw e}st.d=d}
  catch(e){st.err=e.message==='Failed to fetch'?'Could not reach the backend, so the code cannot be loaded. Start it (npm start in backend/) or check the deployment.':(e.message||'Could not load the code');st.setup=!!e.setup}
- st.load=false;if(CM===st)cmDraw()}
+ st.load=false;if(CM===st)cmDraw();if(st.d&&st.d.noCode)cmStepsLoad(st,true)}
 // ---- SEO checklist -> website code: the same window, and its tick sets the checklist parameter to Done ----
 const CKCODE={canon:'Canonical points elsewhere',broken:'Broken internal link (404)',chain:'Redirect chain (3 hops)',meta:'Missing meta description',redir:'URL redirects',idx:'Page set to noindex',depth:'Few internal links',ilink:'Few internal links',title:'Missing title tag',desc:'Missing meta description',alt:'Images missing alt attribute',schema:'No structured data (JSON-LD)',long:'Thin content (<300 words)',speed:'Slow server response',https:'URL redirects'};
 function ckCode(n){const e=CKE[n];if(!e)return;const it=e.it;openCode(it.id+'@'+e.sk,{i:{id:it.id,title:it.t,type:CKCODE[it.r]||it.t,sev:'',url:ckIsSite(e.sk)?'/':e.sk,site:ckIsSite(e.sk),fix:'',evidence:e.a?e.a.t:''},ck:{sk:e.sk,id:it.id,done:e.done}})}
-function cmFootCk(){const c=CM.ck;return '<label class="cmchk"><input type="checkbox" '+(c.done?'checked':'')+' onchange="cmTick(this.checked)"><span><b>I checked the code: this parameter is done</b> <span class="sub">(ticks '+escH(c.id)+' for '+escH(ckIsSite(c.sk)?(c.sk==CK_SITE?'the whole site':'the whole region /'+c.sk.slice(CK_SITE.length+1)):c.sk)+')</span></span></label><span class="sub">Status: <b>'+(c.done?'Done':'Pending')+'</b>'+(CM.d?' &middot; <a target="_blank" rel="noopener noreferrer" style="color:var(--accent)" href="'+escH(safeGh(CM.d.repoUrl))+'">'+escH(CM.d.repo)+' &#8599;</a>':'')+'</span>'}
+function cmFootCk(){const c=CM.ck;return '<label class="cmchk"><input type="checkbox" '+(c.done?'checked':'')+' onchange="cmTick(this.checked)"><span><b>'+(CM.d&&CM.d.noCode?'I completed this: this parameter is done':'I checked the code: this parameter is done')+'</b> <span class="sub">(ticks '+escH(c.id)+' for '+escH(ckIsSite(c.sk)?(c.sk==CK_SITE?'the whole site':'the whole region /'+c.sk.slice(CK_SITE.length+1)):c.sk)+')</span></span></label><span class="sub">Status: <b>'+(c.done?'Done':'Pending')+'</b>'+(CM.d?' &middot; <a target="_blank" rel="noopener noreferrer" style="color:var(--accent)" href="'+escH(safeGh(CM.d.repoUrl))+'">'+escH(CM.d.repo)+' &#8599;</a>':'')+'</span>'}
 function cmTickCk(v){const c=CM.ck;ckPut(c.sk,c.id,{m:'m',v:v});c.done=v;save();go();const e=document.getElementById('cmf');if(e)e.innerHTML=cmFoot()}
 function closeCode(){CM=null;cmDraw()}
 // ---- Fix review: prepare a code change, review its exact diff in a side panel, an admin approves, a pull request opens (backend /api/fixes) ----
@@ -695,10 +697,16 @@ function fxIn(el){const k=el.dataset.k;FX.inputs[k]=el.value;const n=((FX.res&&F
 async function fxPreview(){const st=FX;st.busy=true;st.err=null;st.msg=null;fxDraw();
  try{const r=await fxApi('POST','/preview',{url:st.ctx.url,type:st.ctx.type,site:st.ctx.site,inputs:st.inputs});if(FX!==st)return;st.res=r;(r.needs||[]).forEach(n=>{if(st.inputs[n.key]==null)st.inputs[n.key]=n.value||''})}catch(e){if(FX!==st)return;st.err=e.message}
  st.busy=false;fxDraw()}
+async function fxDraft(){const st=FX;st.busy=true;st.err=null;st.msg=null;st.aiNote=null;fxDraw();
+ try{const o=st.orig||st.res,hint=[o.summary].concat(o.notes||[]).join(' ').slice(0,1200);
+  const r=await fxApi('POST','/draft',{url:st.ctx.url,type:st.ctx.type,site:st.ctx.site,hint});if(FX!==st)return;
+  if(r.status=='ready'){st.orig=st.orig||st.res;st.res=r;st.msg='Drafted by AI. Read every changed line before you submit.'}else st.aiNote=r.summary}
+ catch(e){if(FX!==st)return;st.aiNote=e.message}
+ st.busy=false;fxDraw()}
 async function fxSubmit(){const st=FX,el=document.getElementById('fxname'),name=(el?el.value:'').trim();if(!name){st.err='Type your name so the admin knows who prepared this.';fxDraw();return}
  try{localStorage.setItem('tritorc_fix_name',name)}catch(e){}
  st.busy=true;st.err=null;fxDraw();
- try{const r=await fxApi('POST','',{url:st.ctx.url,type:st.ctx.type,site:st.ctx.site,inputs:st.inputs,by:name});if(FX!==st)return;st.mode='review';st.req=r;st.msg='Submitted. Nothing has been sent to GitHub: an admin has to approve this first.'}catch(e){if(FX!==st)return;st.err=e.message}
+ try{const r=await fxApi('POST','',{url:st.ctx.url,type:st.ctx.type,site:st.ctx.site,inputs:st.inputs,by:name,draft:(st.res&&st.res.draftToken)||undefined});if(FX!==st)return;st.mode='review';st.req=r;st.msg='Submitted. Nothing has been sent to GitHub: an admin has to approve this first.'}catch(e){if(FX!==st)return;st.err=e.message}
  st.busy=false;fxDraw()}
 async function fxAct(act){const st=FX,id=st.req.id,body={by:fxSavedName()||'Admin'};
  if(act=='reject'){const el=document.getElementById('fxreason');body.reason=el?el.value.trim():''}
@@ -719,14 +727,18 @@ function fxField(n){const v=FX.inputs[n.key]==null?'':FX.inputs[n.key],k=escH(n.
  return '<div class="fxfld"><label for="fxi_'+k+'">'+escH(n.label)+(n.required===false?' <span class="sub">(optional)</span>':'')+'</label>'+ctl
   +(n.max?'<div class="sub" id="fxc_'+k+'">'+String(v).trim().length+' characters · aim for '+n.min+'-'+n.max+'</div>':'')+(n.help?'<div class="sub">'+escH(n.help)+'</div>':'')+(n.error?'<div class="err">'+escH(n.error)+'</div>':'')
   +((n.howTo||[]).length?'<details class="fxhow"><summary>How to get this</summary><ol>'+n.howTo.map(s=>'<li>'+escH(s)+'</li>').join('')+'</ol></details>':'')+'</div>'}
+const fxNotes=a=>!a||!a.length?'':'<ul class="fxn">'+a.map(n=>{n=String(n);const m=/^(.*automatic fix:)\s*(.+?)\.?$/.exec(n);if(!m)return '<li>'+escH(n)+'</li>';
+  const it=m[2].split(/,\s*/).map(x=>x.replace(/^and\s+/,'').trim()).filter(Boolean).map(x=>x[0].toUpperCase()+x.slice(1));return '<li>'+escH(m[1])+'<ul>'+it.map(x=>'<li>'+escH(x)+'</li>').join('')+'</ul></li>'}).join('')+'</ul>';
 const fxList=a=>a&&a.length?'<ul style="margin:4px 0 0;padding-left:18px">'+a.map(x=>'<li>'+escH(x)+'</li>').join('')+'</ul>':'';
 
 function fxBodyNew(){const r=FX.res,c=FX.ctx;if(!r)return '';
  let h='<div class="sub">'+escH(c.type)+' · '+escH(c.site?'whole site':c.url)+'</div>';
  if(FX.list.length)h+='<div class="note" style="margin:0">Earlier requests for this item: '+FX.list.slice(0,5).map(x=>'<a href="#" style="color:var(--accent)" onclick="fxOpenReq(\''+x.id+'\');return false">'+escH(x.id)+'</a> <span class="fxs '+escH(x.status)+'">'+escH(FXSTAT[x.status]||x.status)+'</span>').join(' · ')+'</div>';
- h+='<div class="note" style="margin:0"><b>'+escH(r.summary)+'</b>'+(r.notes&&r.notes.length?fxList(r.notes):'')+'</div>';
+ h+='<div class="note" style="margin:0"><b>'+escH(r.summary)+'</b>'+(r.notes&&r.notes.length?(r.status=='none'?'<details class="fxwhy"><summary>Why is there no automatic fix?</summary>'+fxNotes(r.notes)+'</details>':fxList(r.notes)):'')+'</div>';
  if(r.status=='cms'&&r.cms)h+='<div><b>How to fix it in the CMS</b><ol style="margin:6px 0 0;padding-left:20px;display:grid;gap:4px">'+r.cms.steps.map(s=>'<li>'+escH(s)+'</li>').join('')+'</ol></div>';
  if(r.status=='manual'&&r.snippet)h+='<div><b>Add this by hand</b> <button class="b" onclick="fxCopy()">Copy</button><pre class="fxcode" id="fxsnip">'+escH(r.snippet)+'</pre></div>';
+ if(['none','manual','error'].includes(r.status)&&!r.draftToken)h+=FX.who&&FX.who.groq?'<div><button class="b pri" onclick="fxDraft()" title="Groq reads this page\'s code and proposes a small change. You see the diff first; an admin must approve it. Uses 1 daily AI call.">Draft with AI</button></div>':FX.who?'<div class="sub">AI drafting is off: add GROQ_API_KEY to the backend settings.</div>':'';
+ if(FX.aiNote&&!r.draftToken)h+='<div class="note fxai"><b>AI result</b><div>'+escH(String(FX.aiNote).replace(/^The AI did not propose a change:\s*/,''))+'</div></div>';
  if(r.needs&&r.needs.length&&['needs_input','ready','nochange','error'].includes(r.status))h+='<div style="display:grid;gap:12px"><b>What this fix needs from you</b>'+r.needs.map(fxField).join('')+'</div>';
  if(r.status=='ready'){h+='<div><b>Exact changes that would be made</b>'+(r.warnings&&r.warnings.length?'<div class="note" style="border-left-color:var(--warn)">'+fxList(r.warnings)+'</div>':'')+'<div style="display:grid;gap:10px;margin-top:6px">'+fxDiff(r.edits)+'</div></div>';
   h+='<div class="fxfld"><label for="fxname">Your name</label><input id="fxname" type="text" value="'+escH(fxSavedName()||ckMe())+'" placeholder="Who is submitting this?"></div>'}
@@ -744,7 +756,7 @@ function fxBodyReview(){const q=FX.req;if(!q)return '';
  return h}
 function fxFoot(){const s=FX,admin=s.who&&s.who.role=='admin';
  if(s.mode=='new'){const r=s.res;if(!r)return '';const can=['needs_input','ready','nochange','error'].includes(r.status)&&r.needs&&r.needs.length;
-  return (can?'<button class="b" onclick="fxPreview()">'+(r.status=='ready'?'Update preview':'Preview changes')+'</button>':'')+(r.status=='ready'?'<button class="b pri" onclick="fxSubmit()">Submit for review</button><span class="sub grow">Does not change any code. An admin approves it first.</span>':'<span class="sub grow"></span>')+'<button class="b" onclick="fxClose()">Close</button>'}
+  return (can?'<button class="b" onclick="fxPreview()">'+(r.status=='ready'?'Update preview':'Preview changes')+'</button>':'')+(r.draftToken?'<button class="b" onclick="fxDraft()">Draft again</button>':'')+(r.status=='ready'?'<button class="b pri" onclick="fxSubmit()">Submit for review</button><span class="sub grow">Does not change any code. An admin approves it first.</span>':'<span class="sub grow"></span>')+'<button class="b" onclick="fxClose()">Close</button>'}
  const q=s.req;if(!q)return '<button class="b" onclick="fxClose()">Close</button>';
  let h='';
  if(q.status=='pending'){h=admin?(s.rejecting?'<input id="fxreason" class="grow" type="text" placeholder="Reason (shown to the team)"><button class="b" onclick="fxAct(\'reject\')">Confirm reject</button><button class="b" onclick="FX.rejecting=false;fxDraw()">Cancel</button>':'<button class="b pri" onclick="fxAct(\'approve\')">'+(q.kind=='keyword'?'Approve':'Approve &amp; open pull request')+'</button><button class="b" onclick="FX.rejecting=true;fxDraw()">Reject</button>'):'<span class="sub grow">Waiting for an admin. You can watch this review; only an admin can approve or reject it.</span>'}
@@ -778,11 +790,20 @@ VIEWS.fixes=()=>{setTimeout(fxLoadQueue,0);return head('Review','Fix reviews','C
 document.addEventListener('keydown',e=>{if(e.key=='Escape'){if(FX)fxClose();else if(CM)closeCode()}});
 function cmCode(f){const hl=new Set(f.matches),ls=f.content.split('\n');return ls.map((l,k)=>'<div class="cl'+(hl.has(k+1)?' hl':'')+'"><i>'+(k+1)+'</i><span>'+(escH(l)||' ')+'</span></div>').join('')+(f.truncated?'<div class="note" style="margin:8px 12px">Showing the first '+ls.length+' of '+f.lines+' lines. Open the file on GitHub to see the rest.</div>':'')}
 function cmBody(){const{i,d}=CM,fs=d.files||[],f=fs[CM.tab];
- return '<div class="cmi"><div><b>What to check:</b> '+escH(d.hint)+'</div>'+(i.fix?'<div><b>Suggested fix:</b> '+escH(i.fix)+'</div>':'')+(i.evidence?'<div class="sub">Crawler saw: '+escH(i.evidence)+'</div>':'')+(d.notes||[]).map(n=>'<div class="sub">&#9432; '+escH(n)+'</div>').join('')+fxBtn()+'</div>'
+ return '<div class="cmi">'+(d.noCode?(i.evidence?'<div class="sub">'+(CM.ck?'Dashboard check: ':'Crawler saw: ')+escH(i.evidence)+'</div>':''):'<div><b>What to check:</b> '+escH(d.hint)+'</div>'+(i.fix?'<div><b>Suggested fix:</b> '+escH(i.fix)+'</div>':'')+(i.evidence?'<div class="sub">Crawler saw: '+escH(i.evidence)+'</div>':'')+(d.notes||[]).map(n=>'<div class="sub">&#9432; '+escH(n)+'</div>').join('')+fxBtn())+'</div>'
  +(f?'<div class="cmt">'+fs.map((x,k)=>'<button class="'+(k==CM.tab?'on':'')+'" onclick="CM.tab='+k+';cmDraw()" title="'+escH(x.path)+'">'+escH(x.path.split('/').pop())+(x.matches.length?' <span class="cn">'+x.matches.length+'</span>':'')+'</button>').join('')+'</div>'
  +'<div class="cmp"><code>'+escH(f.path)+'</code><a target="_blank" rel="noopener noreferrer" href="'+escH(safeGh(f.url+(f.matches[0]?'#L'+f.matches[0]:'')))+'">Open on GitHub &#8599;</a></div>'
  +(f.tooLarge?'<div class="note">This file is too large to show here. Open it on GitHub.</div>':'<div class="cmcode">'+cmCode(f)+'</div>')
- :d.noCode?'<div class="note">'+escH(d.notes[0]||'Nothing in the website code to check.')+'</div>':'<div class="note">No code file was found for this page.'+(d.searchUrl?' <a target="_blank" rel="noopener noreferrer" href="'+escH(safeGh(d.searchUrl))+'">Search the repository &#8599;</a>':'')+'</div>')}
+ :d.noCode?cmSteps():'<div class="note">No code file was found for this page.'+(d.searchUrl?' <a target="_blank" rel="noopener noreferrer" href="'+escH(safeGh(d.searchUrl))+'">Search the repository &#8599;</a>':'')+'</div>')}
+function cmSteps(){const s=CM.steps=CM.steps||{},d=s.data;
+ if(d)return '<div class="cms"><div class="cmsh">How to do this</div>'+(d.why?'<div class="sub">'+escH(d.why)+'</div>':'')+'<ol>'+d.steps.map(x=>'<li>'+escH(x)+'</li>').join('')+'</ol>'+(d.where?'<div><b>Where:</b> '+escH(d.where)+'</div>':'')+(d.done?'<div><b>Done when:</b> '+escH(d.done)+'</div>':'')+'<div class="sub">Written by AI (Groq) and saved for the team. Check it against your own setup, then tick the box below when it is done.</div></div>';
+ return '<div class="cms"><div class="cmsh">This one is done outside the website code</div><div class="sub">'+(s.busy?'Writing the steps&hellip;':'It is an account, tool or content task. Get a step-by-step plan written for TRITORC. It uses 1 AI call and is saved, so everyone sees the same steps.')+'</div>'+(s.err?'<div class="note" style="border-left-color:var(--bad)">'+escH(s.err)+'</div>':'')+(s.busy?'':'<div><button class="b pri" onclick="cmStepsLoad(CM,false)">Get steps with AI</button></div>')+'</div>'}
+async function cmStepsLoad(st,cacheOnly){if(!st)return;const s=st.steps=st.steps||{};if(!cacheOnly){s.busy=true;s.err=null;if(CM===st)cmDraw()}
+ try{const i=st.i,ck=st.ck,sec=ck?(CKCAT.find(z=>z[0]==String(ck.id)[0])||[])[1]||'':'';
+  const r=await fetch(API_BASE+'/api/steps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ck?ck.id:st.id,title:i.title||i.type,section:sec,site:!!i.site,evidence:i.evidence||'',cacheOnly:!!cacheOnly})}),j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||'HTTP '+r.status);if(j.steps)s.data=j}
+ catch(e){if(!cacheOnly)s.err=e.message==='Failed to fetch'?'Could not reach the backend.':e.message}
+ s.busy=false;if(CM===st)cmDraw()}
 function cmFoot(){if(CM.ck)return cmFootCk();const i=issues().find(x=>x.id==CM.id)||CM.i,done=i.status=='Resolved';
  return '<label class="cmchk"><input type="checkbox" '+(done?'checked':'')+' onchange="cmTick(this.checked)"><span><b>I checked the code: this issue is fixed</b> <span class="sub">(marks '+escH(i.id)+' as Resolved)</span></span></label><span class="sub">Status: <b>'+escH(i.status)+'</b>'+(CM.d?' &middot; <a target="_blank" rel="noopener noreferrer" style="color:var(--accent)" href="'+escH(safeGh(CM.d.repoUrl))+'">'+escH(CM.d.repo)+' &#8599;</a>':'')+'</span>'}
 function cmTick(v){if(CM.ck)return cmTickCk(v);const cur=(issues().find(x=>x.id==CM.id)||CM.i).status;if(v){CM.prev=cur=='Resolved'?CM.prev:cur;ie(CM.id,'status','Resolved')}else ie(CM.id,'status',CM.prev||'Open');const e=document.getElementById('cmf');if(e)e.innerHTML=cmFoot()}
