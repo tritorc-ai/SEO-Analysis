@@ -94,7 +94,8 @@ function metaRecipe(key, o) {
         notes: ['No code change is needed or offered: overwriting a CMS value in code would hide the CMS field from editors.'] });
       if (mode === 'manual') return done(R, 'manual', `This page file has no metadata export and cannot get one automatically (client component or no default export).`, { snippet: `export const metadata = { ${key}: "..." };` });
       const v = norm(raw[key], 400);
-      if (!v) return done(R, 'needs_input', mode === 'replace' ? `The ${o.noun} is typed in the code. Edit it below to see the change.` : `The page has no ${o.noun} in its code. Type one below to see the change.`, { needs });
+      const dup = /duplicate/i.test(ctx.type || '');
+      if (!v) return done(R, 'needs_input', mode === 'replace' ? (dup ? `This ${o.noun} is also used on other pages. Write a different one for this page below.` : `The ${o.noun} is typed in the code. Edit it below to see the change.`) : (dup ? `This page has no ${o.noun} of its own, so it shows the shared one from the layout. That is why many pages have the same text. Write one just for this page below.` : `The page has no ${o.noun} in its code. Type one below to see the change.`), { needs });
       if (mode === 'replace' && v === current) return done(R, 'nochange', 'That is already the current value.', { needs });
       const warnings = [];
       if (v.length < o.min) warnings.push(`Only ${v.length} characters: shorter than the ${o.min} recommended.`);
@@ -453,6 +454,6 @@ export function runRecipe(ctx, type, rawInputs) {
   const recipe = recipeFor(type, ctx.site);
   if (!recipe) return { recipe: null, status: 'none', summary: 'There is no automatic fix for this issue type yet. Open the code above and change it by hand.', needs: [], edits: [], warnings: [], notes: ['This row is about an account, a tool, content or hosting, so there is no website code to change. Rows with an automatic fix: meta title and description, canonical and one single WWW version, image alt text, JSON-LD, Tag Manager, robots.txt, sitemap, noindex, social sharing tags, lazy loading, mixed content, and a single-H1 check.'] };
   const raw = {}; for (const [k, v] of Object.entries(rawInputs || {})) if (typeof k === 'string' && k.length < 40) raw[k] = typeof v === 'string' ? v.slice(0, 2000) : '';
-  try { return recipe.run(ctx, raw); }
+  try { return recipe.run({ ...ctx, type }, raw); }
   catch (e) { return done(recipe, 'error', 'The fix could not be generated: ' + e.message); }
 }
