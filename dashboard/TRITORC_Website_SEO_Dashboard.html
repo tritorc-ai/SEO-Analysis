@@ -61,6 +61,7 @@ body[data-view="pages"] #main,body[data-view="seo"] #main,body[data-view="cwv"] 
 .fxfld{display:grid;gap:4px}.fxfld label{font-weight:600;font-size:13px}.fxfld input,.fxfld textarea,.fxfld select{width:100%;box-sizing:border-box}
 .fxfld .err{color:var(--bad);font-size:12px}
 .cms{padding:16px 18px;display:grid;gap:10px;line-height:1.5}.cmsh{font-weight:700;font-size:15px}.cms ol{margin:0;padding-left:22px;display:grid;gap:8px}
+#pck{z-index:900}.pckc{font-weight:700;font-size:12px;margin-top:6px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}.pckr{border:1px solid var(--border);border-radius:6px;padding:9px 11px;display:grid;gap:5px}.pckr.ok{opacity:.8}.pckt{line-height:1.4}.pcka{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
 .fxwhy{margin-top:8px}.fxwhy summary{cursor:pointer;font-weight:600;font-size:12px;opacity:.85;outline:none}.fxwhy summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}.fxn{margin:8px 0 0;padding-left:18px;display:grid;gap:6px;font-weight:400}.fxn ul{margin:4px 0 0;padding-left:18px;display:grid;gap:2px}.fxai{margin:0;border-left-color:var(--warn)}.fxai>div{margin-top:4px;line-height:1.5}
 .fxhow{font-size:12.5px;color:var(--muted)}.fxhow summary{cursor:pointer;color:var(--accent);font-weight:600}.fxhow ol{margin:6px 0 2px;padding-left:20px;display:grid;gap:3px;color:var(--text)}
 .fxf{border:1px solid var(--border);border-radius:6px;overflow:hidden}
@@ -1193,7 +1194,27 @@ function ppFixDraw(){let m=document.getElementById('ppm');if(!PPM){if(m)m.remove
 function ppFixClose(){PPM=null;ppFixDraw()}
 function ppFixPick(n){const x=PPM,f=x&&x.items[n];if(!f)return;const u=x.u;ppFixClose();fxOpen({url:u,type:f.type,site:false,title:f.label+' · '+u})}
 document.addEventListener('keydown',e=>{if(e.key=='Escape'&&PPM&&!FX)ppFixClose()});
-function ppCk(u){const K=CKS();K.url=u;K.scope='p';K.show='pend';K.cat='all';if(!ckInReg(u,K.region))K.region='all';save();go('seochk')}
+// Checklist for one page, in a side panel (you stay on the page you are on). The full checklist is one click away.
+let PCK=null;
+async function ppCk(u){PCK={u,show:'pend',list:[],load:true};pckDraw();try{await ckLoad()}catch(e){}if(PCK&&PCK.u==u){PCK.load=false;pckDraw()}}
+function ppCkFull(u){const K=CKS();K.url=u;K.scope='p';K.show='pend';K.cat='all';if(!ckInReg(u,K.region))K.region='all';save();pckClose();go('seochk')}
+function pckClose(){PCK=null;pckDraw()}
+function pckShow(v){PCK.show=v;pckDraw()}
+function pckCode(n){const keep=CKE;CKE=PCK.list;try{ckCode(n)}finally{CKE=keep}}
+function pckFix(n){const e=PCK.list[n];if(!e)return;fxOpen({url:PCK.u,type:CKCODE[e.it.r]||e.it.t,site:false,title:e.it.t+' · '+PCK.u})}
+function pckDraw(){let m=document.getElementById('pck');if(!PCK){if(m)m.remove();return}
+ if(!m){m=document.createElement('div');m.id='pck';m.className='fxd';m.setAttribute('role','dialog');m.setAttribute('aria-label','SEO checklist for this page');document.body.appendChild(m)}
+ const keep=m.querySelector('.fxbody'),top=keep?keep.scrollTop:0,u=PCK.u,all=PCK.load?[]:ckEval(u,ckCtx()).filter(e=>e.it.s=='p'),done=all.filter(e=>e.done).length,vis=all.filter(e=>PCK.show=='all'||(PCK.show=='pend'?!e.done:e.done));PCK.list=vis;
+ const seg=[['pend','Pending ('+(all.length-done)+')'],['done','Done ('+done+')'],['all','All ('+all.length+')']].map(z=>'<button class="'+(PCK.show==z[0]?'on':'')+'" onclick="pckShow(\''+z[0]+'\')">'+z[1]+'</button>').join('');
+ let last='',rows='';vis.forEach((e,i)=>{const it=e.it,a=e.a;if(it.c!=last){last=it.c;rows+='<div class="pckc">'+it.c+' · '+escH((CKCAT.find(z=>z[0]==it.c)||[])[1]||'')+'</div>'}
+  rows+='<div class="pckr'+(e.done?' ok':'')+'"><div class="pckt"><span class="sub">'+escH(it.id)+'</span> <b>'+escH(it.t)+'</b> <span class="pill '+(e.done?'G':'NI')+'">'+(e.done?'Done':'Pending')+'</span></div>'
+   +(a?'<div class="ev '+(a.v===true?'y':a.v===false?'x':'u')+'">'+(a.v===true?'✓':a.v===false?'✗':'•')+' '+escH(a.t)+'</div>':'<div class="ev u">No automatic check · tick by hand</div>')
+   +'<div class="pcka"><button class="b" onclick="pckCode('+i+')">View code</button>'+(CKCODE[it.r]?'<button class="b pri" onclick="pckFix('+i+')">Fix with AI</button>':'')+'</div></div>'});
+ m.innerHTML='<div class="fxh0"><div><div class="t">SEO checklist</div><div class="sub">'+escH(u)+'</div></div><button class="cmx" onclick="pckClose()" aria-label="Close">&#10005;</button></div>'
+  +'<div class="fxbody">'+(PCK.load?'<div class="sub">Loading&hellip;</div>':'<div class="sub">'+done+' of '+all.length+' parameters done on this page. Site-wide parameters are not listed here.</div><div><span class="seg">'+seg+'</span></div>'+(rows||'<div class="note" style="margin:0">Nothing in this view.</div>'))+'</div>'
+  +'<div class="fxfoot"><button class="b" onclick="ppCkFull('+ckEsc(JSON.stringify(u))+')">Open full checklist</button><span style="flex:1"></span><button class="b" onclick="pckClose()">Close</button></div>';
+ const b=m.querySelector('.fxbody');if(b&&keep)b.scrollTop=top}
+document.addEventListener('keydown',e=>{if(e.key=='Escape'&&PCK&&!FX&&!CM&&!PPM)pckClose()},true);
 
 // ---- Localised keyword recommendations (backend /api/keywords: Groq, or the built-in glossary; an admin approves a pick) ----
 let LK={err:null,busy:false,res:null,targets:null,markets:null,groq:false,sent:{}},LKK={base:'',url:'',mk:''},LKP=[];
