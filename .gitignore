@@ -15,6 +15,7 @@ dl/
 *.zip
 
 # --- runtime output ---
+backend/data/
 logs/
 *.log
 

@@ -7,6 +7,7 @@ import { paidFeed } from './jobs/paid.js';
 import { listChecklist, saveChecklist, ensureChecklistIndex } from './checklist.js';
 import { mediumDaily, mediums } from './leaddesk.js';
 import { inspectIssue, githubConfigured } from './github.js';
+import { handleFixes } from './fixes/api.js';
 
 let cache = null, cacheAt = 0, building = null, ckIndexed = false;
 async function state() {
@@ -18,7 +19,7 @@ async function state() {
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Fix-Key');
   res.setHeader('Access-Control-Allow-Private-Network', 'true');
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   const url = new URL(req.url, 'http://localhost');
@@ -75,6 +76,8 @@ const server = http.createServer(async (req, res) => {
       try { return send(200, await inspectIssue(u, t, url.searchParams.get('site') === '1')); }
       catch (e) { log('github error:', e.message); return send(e.status === 401 || e.status === 403 ? 502 : 500, { error: e.message }); }
     }
+    // Fix review: propose a code change, review its diff, admin approves -> pull request (see fixes/api.js)
+    if (await handleFixes(req, res, url)) return;
     res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'not found' }));
   } catch (e) {
     log('request error:', e.message);

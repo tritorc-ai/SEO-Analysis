@@ -16,7 +16,7 @@ export async function saveChecklist(db, body) {
   const ops = [];
   for (const x of items) {
     const page = str(x?.page, 500), item = str(x?.item, 20);
-    if (!page || !item || !/^(_page|[A-I]\d{1,2})$/.test(item)) continue;
+    if (!page || !item || !/^(_page|[A-J]\d{1,2})$/.test(item)) continue;
     const at = when(x.at);
     const doc = { siteId: cfg.siteId, page, item, mode: x.mode === 'a' || x.mode === 'm' ? x.mode : null, done: typeof x.done === 'boolean' ? x.done : null, note: str(x.note, 2000), by: str(x.by, 120), at };
     // last write wins: an older change never replaces a newer one

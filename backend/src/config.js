@@ -1,4 +1,5 @@
 // All settings come from .env (never hard-coded). Secrets are never logged.
+import { fileURLToPath } from 'node:url';
 const e = process.env;
 export const cfg = {
   mongoUri: e.MONGODB_URI,
@@ -42,8 +43,14 @@ cfg.paid = {
 // UptimeRobot (read-only API key). UPTIMEROBOT_MONITOR_IDS is optional: without it, monitors whose URL contains the site's host are used.
 cfg.uptime = { key: e.UPTIMEROBOT_API_KEY, monitors: list(e.UPTIMEROBOT_MONITOR_IDS), days: Math.min(180, Math.max(7, Number(e.UPTIME_DAYS || 90))) };
 // GitHub (read-only): lets the dashboard show the website code behind an SEO issue / checklist parameter. Needs a token that can read the repo's contents.
-cfg.github = { token: e.GITHUB_TOKEN, repo: (e.GITHUB_REPO || 'tritorc-official/tritorc-website').trim(), branch: (e.GITHUB_BRANCH || 'main').trim() };
+cfg.github = { token: e.GITHUB_TOKEN, writeToken: e.GITHUB_WRITE_TOKEN, repo: (e.GITHUB_REPO || 'tritorc-official/tritorc-website').trim(), branch: (e.GITHUB_BRANCH || 'main').trim() };
 export const log = (...a) => console.log(new Date().toISOString().replace('T', ' ').slice(0, 19), ...a);
 export const ymd = (d) => d.toISOString().slice(0, 10);
 export const addDays = (d, n) => new Date(d.getTime() + n * 864e5);
 export const dayDate = (s) => new Date(s + 'T00:00:00Z');
+
+// Fix review: only an admin (holding this key) can approve or reject a proposed code change. Unset = nobody can approve.
+// Groq (localised keyword recommendations). Unset = the built-in glossary answers the common product terms.
+cfg.groq = { key: e.GROQ_API_KEY, model: (e.GROQ_MODEL || 'openai/gpt-oss-120b').trim(), api: (e.GROQ_API || 'https://api.groq.com/openai/v1').trim(),
+  limit: Math.max(1, parseInt(e.GROQ_DAILY_LIMIT || '15', 10) || 15), cacheMs: 6 * 3600e3, usageFile: fileURLToPath(new URL('../data/groq-usage.json', import.meta.url)) };
+cfg.fixes = { adminKey: e.FIX_ADMIN_KEY, store: e.FIX_STORE || fileURLToPath(new URL('../data/fix-requests.json', import.meta.url)) };
