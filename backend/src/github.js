@@ -123,8 +123,18 @@ const RULES = [
   { type: /internal link|orphan/i, find: /<Link|\bhref\s*=/i, hint: 'Look for <Link href=...> to related pages; orphan pages also need a link from a hub or the menu.' },
   { type: /thin content|words/i, find: /<p[ >]|<h2|content/i, hint: 'The visible copy is rendered here, but it may come from the CMS (Strapi), in which case the text itself must be edited there.' }
 ];
+// Plain words for the code window: what the highlighted lines are, and which lines look like the actual problem.
+const LOOK = ['the meta description', 'the page title', 'the H1 heading', 'the canonical / hreflang tags', 'noindex / robots settings', 'images (<img> / <Image> tags)', 'JSON-LD structured data', 'the <html lang> attribute', 'redirects and links', 'caching settings', 'internal links (<Link> / href)', 'the page text'];
+RULES.forEach((r, i) => { r.look = LOOK[i]; });
+RULES[4].bad = (lines, i) => /noindex|index\s*:\s*false/i.test(lines[i]);                       // noindex: these lines hide the page from Google
+RULES[5].bad = (lines, i) => {                                                                     // image tag with no alt (the tag may span several lines)
+  if (!/<img\b|<Image\b/.test(lines[i])) return false;
+  let tag = ''; for (let k = i; k < Math.min(lines.length, i + 10); k++) { tag += ' ' + lines[k]; if (/\/>|<\/img>|[^=]>\s*$/.test(lines[k])) break; }
+  return !/\balt\s*=|\balt\s*:|\{\.\.\./.test(tag);
+};
 const ruleFor = (type) => RULES.find((r) => r.type.test(type || '')) || { find: null, hint: 'No specific pattern for this issue type: showing the page code.' };
 
+const findInfo = (re) => (re ? { src: re.source, flags: re.flags.replace(/[gy]/g, ''), mark: re.source !== '.' } : null);
 const isSource = (p) => /\.(tsx|jsx|ts|js|mjs|json|txt|css)$/.test(p);
 
 // Site-wide checklist parameters are not tied to one page: map each to the repo files where that setting lives.
@@ -141,6 +151,11 @@ const SITE_RULES = [
   { re: /cache|cdn|compress|gzip|brotli|minif|lazy|image|speed|performance|core web|up to date|librar|framework/i, files: ['next.config.js', 'package.json'], find: /images|compress|cache|headers|minify|swc|"next"|"react"/i, hint: 'Performance and software-version settings live in next.config.js, and package.json lists the framework and library versions.' }
 ];
 
+const SITE_WHY = ['robots.txt is the first file search engines read. It says which pages they may crawl.', 'This config builds the sitemap, the list of pages sent to search engines.', 'The root layout wraps every page, so a site-wide Clarity or Hotjar script is added here (or in Tag Manager).', 'The root layout wraps every page, so site-wide tags (Tag Manager, analytics, verification codes) are added here.', 'The root layout wraps every page, so site-wide structured data (Organization, WebSite) is added here.', 'next.config.js and middleware.ts are where redirect, https and www rules are set.', 'next.config.js holds the speed settings and package.json lists the framework and library versions.'];
+const SITE_LOOK = ['the whole file', 'the sitemap settings', 'a Clarity / Hotjar script', 'Tag Manager, analytics and verification tags', 'JSON-LD structured data', 'redirect and https rules', 'caching, image and version settings'];
+SITE_RULES.forEach((r, i) => { r.why = SITE_WHY[i]; r.look = SITE_LOOK[i]; });
+const missText = (look) => `Nothing about ${look} was found in these files, so it is probably set up somewhere else (for example in Tag Manager, a plugin or the CMS).`;
+
 export async function inspectIssue(rawUrl, rawType, site = false) {
   const g = cfg.github, base = `https://github.com/${g.repo}`;
   const type = String(rawType || '').slice(0, 120), full = cleanPath(rawUrl), { country, locale, path } = splitLocale(full);
@@ -155,16 +170,17 @@ export async function inspectIssue(rawUrl, rawType, site = false) {
     const files = sr ? sr.files.filter((f) => paths.includes(f)) : [];
     out.siteWide = true; out.route = 'site-wide'; out.matched = null;
     if (!sr || !files.length) { out.noCode = true; out.hint = 'Nothing in the website code to check for this parameter.'; out.notes.push('This is a site-wide parameter that is usually done outside the website code (an account, a tool, or content work). Tick it by hand when it is done.'); return out; }
-    out.hint = sr.hint; out.notes = out.notes.filter((n) => !n.startsWith('Regional'));
+    out.hint = sr.hint; out.look = sr.look; out.find = findInfo(sr.find); out.notes = out.notes.filter((n) => !n.startsWith('Regional'));
     const loaded = await Promise.all(files.map(async (p) => { try { return { p, text: await fileText(p) }; } catch { return null; } }));
     for (const it of loaded) {
       if (!it) continue;
       if (it.text.length > MAX_BYTES) { out.files.push({ path: it.p, tooLarge: true, matches: [], lines: 0, content: '', url: `${base}/blob/${g.branch}/${it.p}` }); continue; }
       const lines = it.text.split(/\r?\n/), matches = [];
       lines.forEach((l, i) => { if (sr.find.test(l)) matches.push(i + 1); });
-      out.files.push({ path: it.p, lines: lines.length, matches: matches.slice(0, 200), content: lines.slice(0, MAX_LINES).join('\n'), truncated: lines.length > MAX_LINES, url: `${base}/blob/${g.branch}/${it.p.split('/').map(encodeURIComponent).join('/')}`, isPage: false });
+      out.files.push({ path: it.p, lines: lines.length, matches: matches.slice(0, 200), content: lines.slice(0, MAX_LINES).join('\n'), truncated: lines.length > MAX_LINES, url: `${base}/blob/${g.branch}/${it.p.split('/').map(encodeURIComponent).join('/')}`, isPage: false, why: sr.why });
     }
     out.files.sort((a, b) => b.matches.length - a.matches.length);
+    if (!out.files.some((f) => f.matches && f.matches.length)) out.miss = missText(sr.look);
     return out;
   }
   const page = matchRoute(paths, path);
@@ -173,9 +189,9 @@ export async function inspectIssue(rawUrl, rawType, site = false) {
   if (/\[[^\]]+\]/.test(page)) out.notes.push(`This URL is served by the dynamic route "${page}". The same template renders many pages, and each page's own text/data comes from data files or the CMS.`);
 
   // Candidates: page, its layouts, then what the page imports (one level), then repo-wide files for this issue type.
-  const cand = [page, ...layoutsFor(paths, page)];
-  const pageSrc = await fileText(page);
-  for (const f of importsOf(paths, page, pageSrc)) if (!cand.includes(f)) cand.push(f);
+  const lay = layoutsFor(paths, page), cand = [page, ...lay];
+  const pageSrc = await fileText(page), imp = importsOf(paths, page, pageSrc);
+  for (const f of imp) if (!cand.includes(f)) cand.push(f);
   for (const f of rule.extra || []) if (paths.includes(f) && !cand.includes(f)) cand.push(f);
 
   // Fetch the candidates in parallel (cached for 5 minutes), then scan them for the lines that matter for this issue.
@@ -188,13 +204,17 @@ export async function inspectIssue(rawUrl, rawType, site = false) {
     const { p, text } = it;
     if (text.length > MAX_BYTES) { picked.push({ path: p, tooLarge: true, matches: [], lines: 0, content: '', score: 0 }); continue; }
     const lines = text.split(/\r?\n/), matches = [];
-    if (rule.find) lines.forEach((l, i) => { if (rule.find.test(l)) matches.push(i + 1); });
-    picked.push({ path: p, lines: lines.length, matches: matches.slice(0, 200), content: lines.slice(0, MAX_LINES).join('\n'), truncated: lines.length > MAX_LINES, score: matches.length });
+    const bad = [];
+    if (rule.find) lines.forEach((l, i) => { if (rule.find.test(l)) { matches.push(i + 1); if (rule.bad && rule.bad(lines, i)) bad.push(i + 1); } });
+    const why = p === page ? `This is the page file for ${path}. The page's own content and settings live here.` : lay.includes(p) ? 'A layout that wraps this page. Whatever it sets applies to every page under it.' : imp.includes(p) ? 'The page imports this file, so it renders part of this page.' : 'A site-wide config file that also affects this page.';
+    picked.push({ path: p, why, bad: bad.slice(0, 200), lines: lines.length, matches: matches.slice(0, 200), content: lines.slice(0, MAX_LINES).join('\n'), truncated: lines.length > MAX_LINES, score: matches.length });
   }
   // The page's own file first (that is where metadata normally lives), then files with hits, most hits first.
   const rank = (f) => (f.path === page ? 0 : f.score > 0 ? 1 : 2);
   picked.sort((a, b) => rank(a) - rank(b) || b.score - a.score);
   out.files = picked.filter((f, i) => i < MAX_FILES && (f.score > 0 || f.path === page || i < 3)).map(({ score, ...f }) => ({ ...f, url: `${base}/blob/${g.branch}/${f.path.split('/').map(encodeURIComponent).join('/')}`, isPage: f.path === page }));
+  out.look = rule.look || null; out.find = findInfo(rule.find);
+  if (rule.find && !out.files.some((f) => f.matches && f.matches.length)) out.miss = missText(rule.look || 'this');
   return out;
 }
 
