@@ -13,6 +13,10 @@ function Strip-Tags([string]$h) { if (-not $h) { return '' }; $t = ($h -replace 
 function Get-AiSignals([string]$Html, [string]$Brand, [string]$SiteHost) {
   $main = $Html -replace '(?is)<(script|style|noscript|svg|head|nav|footer|header|aside)\b.*?</\1>', ' '
   $plain = Strip-Tags $main
+  # Soft-404 or empty pages (the server says 200 but the page says "Not found", or there is almost no text) are not scored: a score would be meaningless.
+  $ttl = [regex]::Match($Html, '<title[^>]*>(.*?)</title>', 'IgnoreCase,Singleline').Groups[1].Value
+  $h1t = [regex]::Match($main, '<h1\b[^>]*>(.*?)</h1>', 'IgnoreCase,Singleline').Groups[1].Value
+  if ((Strip-Tags ("$ttl $h1t")) -match '(?i)\b(page not found|blog not found|not found|404|does not exist|no longer available)\b' -or (Get-WordCount $plain) -lt 30) { return @{ aeo = $null; geo = $null; sig = ''; skip = $true } }
   $ld = ''
   foreach ($b in [regex]::Matches($Html, '<script[^>]*type=["'']application/ld\+json["''][^>]*>(.*?)</script>', 'IgnoreCase,Singleline')) { $ld += ' ' + $b.Groups[1].Value }
 

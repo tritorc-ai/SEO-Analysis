@@ -36,13 +36,13 @@ $paths = @($paths | Select-Object -First $Limit)
 Write-Host "Site: $site   Pages to scan for AEO / GEO: $($paths.Count)   (nothing else is re-scored)"
 
 # ---- scan ----
-$rows = New-Object System.Collections.ArrayList; $skipped = 0; $n = 0
+$rows = New-Object System.Collections.ArrayList; $skipped = 0; $n = 0; $clear = New-Object System.Collections.ArrayList
 foreach ($p in $paths) {
   $n++
   $status = 0; $html = ''
   try { $r = Invoke-WebRequest -Uri ($site + [Uri]::EscapeUriString($p)) -UseBasicParsing -UserAgent $agent -TimeoutSec 30 -MaximumRedirection 5; $status = [int]$r.StatusCode; $html = [string]$r.Content } catch { $status = 0 }
   if ($status -eq 200 -and $html) {
-    try { $ai = Get-AiSignals -Html $html -Brand $Brand -SiteHost ([Uri]$site).Host; [void]$rows.Add([pscustomobject]@{ url = $p; aeo = $ai.aeo; geo = $ai.geo; aisig = $ai.sig }) } catch { $skipped++ }
+    try { $ai = Get-AiSignals -Html $html -Brand $Brand -SiteHost ([Uri]$site).Host; if ($ai.skip) { [void]$clear.Add($p); continue }; [void]$rows.Add([pscustomobject]@{ url = $p; aeo = $ai.aeo; geo = $ai.geo; aisig = $ai.sig }) } catch { $skipped++ }
   } else { $skipped++ }
   if ($n % 25 -eq 0 -or $n -eq $paths.Count) { Write-Host ("  {0} / {1} pages   scored {2}   skipped {3} (could not be read)" -f $n, $paths.Count, $rows.Count, $skipped) }
   Start-Sleep -Milliseconds $DelayMs
@@ -53,6 +53,7 @@ foreach ($r in $rows) { [void]$sb.AppendLine((('"' + $r.url.Replace('"', "'") + 
 $csv = Join-Path $dir 'aeo_geo.csv'
 [IO.File]::WriteAllText($csv, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "Saved $csv"
+Write-Host "Not scored because the page says Not Found or has almost no text: $($clear.Count) (their old AEO/GEO scores, if any, are removed)"
 if ($rows.Count) {
   $am = [math]::Round((($rows | Measure-Object aeo -Average).Average) * 100); $gm = [math]::Round((($rows | Measure-Object geo -Average).Average) * 100)
   Write-Host "Average AEO $am / 100, average GEO $gm / 100 over $($rows.Count) pages"
@@ -84,6 +85,7 @@ $siteChecks = [ordered]@{
 $js = @"
 const siteId = $(ConvertTo-Json $SiteId -Compress);
 const rows = $(ConvertTo-Json -InputObject $data -Depth 8 -Compress);
+const clear = $(ConvertTo-Json -InputObject @($clear) -Compress);
 const sc = $(ConvertTo-Json -InputObject $siteChecks -Depth 6 -Compress);
 const d = db.getSiblingDB($(ConvertTo-Json $dbName -Compress));
 const last = d.page_audits.find({ siteId }).sort({ runId: -1 }).limit(1).toArray()[0];
@@ -94,7 +96,13 @@ for (let i = 0; i < rows.length; i += 400) {
   const res = d.page_audits.bulkWrite(rows.slice(i, i + 400).map(r => ({ updateOne: { filter: { siteId, runId, path: r.path }, update: { `$set: { 'scores.aeo': r.aeo, 'scores.geo': r.geo, signals: r.signals } } } })), { ordered: false });
   matched += res.matchedCount; modified += res.modifiedCount;
 }
+let cleared = 0;
+for (let i = 0; i < clear.length; i += 400) {
+  const res = d.page_audits.bulkWrite(clear.slice(i, i + 400).map(p => ({ updateOne: { filter: { siteId, runId, path: p }, update: { `$unset: { 'scores.aeo': '', 'scores.geo': '', signals: '' } } } })), { ordered: false });
+  cleared += res.matchedCount;
+}
 print('Latest crawl run in Atlas: ' + runId);
+if (clear.length) print('Not-found or empty pages cleared: ' + cleared);
 print('Pages updated with AEO / GEO: ' + matched + ' of ' + rows.length + (matched < rows.length ? '  (' + (rows.length - matched) + ' were not in that crawl run and were skipped)' : ''));
 const now = new Date();
 function site(type, problem, severity, evidence, fix, owner) {
