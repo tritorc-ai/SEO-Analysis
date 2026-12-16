@@ -96,10 +96,12 @@ Write-Coll 'sync_log' $sl
 
 # --- prefer the fresh crawler CSVs for page_audits / audit_runs / issues (they update on every crawl, no dashboard import needed)
 function NumOrNull($s) { if ($null -eq $s -or "$s".Trim() -eq '') { $null } else { [double]$s } }
+# the crawler's compact AEO/GEO check list ('a_qHead=1;g_brand=0;...') -> { aeo: {qHead: true, ...}, geo: {...} }
+function ParseAiSig($s) { if ($null -eq $s -or "$s".Trim() -eq '') { return $null }; $o = [ordered]@{ aeo = [ordered]@{}; geo = [ordered]@{} }; foreach ($kv in ("$s" -split ';')) { $p = $kv -split '=', 2; if ($p.Count -eq 2 -and $p[0].Length -gt 2) { $g = if ($p[0].StartsWith('a_')) { 'aeo' } else { 'geo' }; $o[$g][$p[0].Substring(2)] = ($p[1] -eq '1') } }; return $o }
 $auditCsv = Join-Path $dir 'crawl_audit.csv'; $issuesCsv = Join-Path $dir 'crawl_issues.csv'
 if (Test-Path $auditCsv) {
   $rowsCsv = @(Import-Csv $auditCsv -Encoding UTF8)
-  $audits2 = foreach ($r in $rowsCsv) { [ordered]@{ siteId = $SiteId; runId = $runId; path = $r.url; reachable = (($r.crawl -ne '0' -and $r.crawl -ne '') -or ($r.meta -ne '')); title = $(if ($r.title) { $r.title } else { $null }); scores = [ordered]@{ crawl = (NumOrNull $r.crawl); meta = (NumOrNull $r.meta); content = (NumOrNull $r.content); links = (NumOrNull $r.links); schema = (NumOrNull $r.schema); other = (NumOrNull $r.other) } } }
+  $audits2 = foreach ($r in $rowsCsv) { [ordered]@{ siteId = $SiteId; runId = $runId; path = $r.url; reachable = (($r.crawl -ne '0' -and $r.crawl -ne '') -or ($r.meta -ne '')); title = $(if ($r.title) { $r.title } else { $null }); scores = [ordered]@{ crawl = (NumOrNull $r.crawl); meta = (NumOrNull $r.meta); content = (NumOrNull $r.content); links = (NumOrNull $r.links); schema = (NumOrNull $r.schema); other = (NumOrNull $r.other); aeo = (NumOrNull $r.aeo); geo = (NumOrNull $r.geo) }; signals = (ParseAiSig $r.aisig) } }
   Write-Coll 'page_audits' $audits2
   Write-Coll 'audit_runs' @(, [ordered]@{ siteId = $SiteId; runId = $runId; startedAt = (D $crawlAt); pagesCrawled = $rowsCsv.Count; tool = 'tritorc-crawler.ps1 (raw HTML, no JavaScript)' })
 }

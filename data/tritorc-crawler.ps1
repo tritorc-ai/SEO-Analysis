@@ -9,12 +9,15 @@ param(
   [switch]$OnlyNew,        # batch mode: take the full live registry from the API, crawl only pages not yet in crawl_audit.csv (priority 1 first), merge results into crawl_audit.csv
   [switch]$All,            # full mode: take the full live registry from the API and re-crawl every page (use with a big -Limit); falls back to the saved file registry if the API is down
   [string]$ApiState = 'http://127.0.0.1:8790/api/state',
-  [int]$DelayMs = 300
+  [int]$DelayMs = 300,
+  [string]$Brand = 'TRITORC'   # brand name the GEO check looks for in the page text
 )
 $ErrorActionPreference = 'Continue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $dir = $PSScriptRoot
 $today = (Get-Date).ToString('yyyy-MM-dd')
+$aiFile = Join-Path $PSScriptRoot 'ai-signals.ps1'; $aiOn = Test-Path $aiFile   # AEO / GEO checks live in their own file
+if ($aiOn) { . $aiFile } else { Write-Host 'WARNING: ai-signals.ps1 is not next to the crawler, so AEO/GEO scores are skipped.' }
 
 # ---- read site + registry from saved dashboard data ----
 $raw = Get-Content $DataFile -Raw -Encoding UTF8
@@ -86,7 +89,7 @@ foreach ($pg in $pages) {
     try { $status = [int]$_.Exception.Response.StatusCode } catch { $status = 0 }
   }
   $sw.Stop(); $ms2 = $sw.ElapsedMilliseconds
-  $o = [ordered]@{ url = $pg.Path; group = $pg.Group; priority = $pg.Pri; title = ''; kw = ''; crawl = ''; meta = ''; content = ''; links = ''; schema = ''; other = '' }
+  $o = [ordered]@{ url = $pg.Path; group = $pg.Group; priority = $pg.Pri; title = ''; kw = ''; crawl = ''; meta = ''; content = ''; links = ''; schema = ''; other = ''; aeo = ''; geo = ''; aisig = '' }
 
   if ($status -ne 200 -or -not $html) {
     $o.crawl = 0
@@ -153,6 +156,7 @@ foreach ($pg in $pages) {
   $o.title = ($title -replace '"', "'"); $o.crawl = Clamp $crawl; $o.meta = Clamp $meta; $o.content = Clamp $content
   $o.links = Clamp $linksScore; $o.schema = Clamp $schema; $o.other = Clamp $other
   $o.kw = ''
+  if ($aiOn) { try { $ai = Get-AiSignals -Html $html -Brand $Brand -SiteHost ([Uri]$final).Host; $o.aeo = $ai.aeo; $o.geo = $ai.geo; $o.aisig = $ai.sig } catch { Write-Host "  AEO/GEO check failed: $($_.Exception.Message)" } }
   $rows += [pscustomobject]$o
 
   # --- issues ---
@@ -179,6 +183,13 @@ foreach ($pg in $pages) {
   Start-Sleep -Milliseconds $DelayMs
 }
 
+# site-wide AI checks (once per crawl, only when the home page was crawled in this run)
+if ($aiOn -and @($pages | Where-Object { $_.Path -eq '/' }).Count -gt 0) {
+  $aiSite = Get-AiSite $site 'TRITORC-SEO-Audit/1.0'
+  if ($aiSite.robotsOk -and $aiSite.blocked.Count -gt 0) { Add-Issue '/' 'AI crawlers blocked in robots.txt' 'Warning' ("robots.txt blocks: " + ($aiSite.blocked -join ', ') + '. Site-wide.') 'Remove the Disallow rule for these bots if you want AI answers to be able to cite TRITORC' 'Web dev' }
+  if ($aiSite.llmsChecked -and -not $aiSite.llms) { Add-Issue '/' 'No llms.txt file' 'Notice' "$site/llms.txt is missing or empty. Site-wide." 'Add a short llms.txt that lists your key pages for AI tools' 'SEO' }
+}
+
 # duplicate titles
 $dups = $rows | Where-Object { $_.title } | Group-Object title | Where-Object { $_.Count -gt 1 }
 foreach ($d in $dups) { foreach ($r in $d.Group) { Add-Issue $r.url 'Duplicate title tag' 'Warning' "Same title on $($d.Count) pages" 'Make the title unique' 'Content' } }
@@ -192,8 +203,8 @@ if ($OnlyNew -and (Test-Path (Join-Path $dir 'crawl_audit.csv'))) {
 }
 $enc = New-Object System.Text.UTF8Encoding($false)
 $sb = New-Object System.Text.StringBuilder
-[void]$sb.AppendLine('url,group,priority,title,kw,crawl,meta,content,links,schema,other')
-foreach ($r in $rows) { [void]$sb.AppendLine(((Q $r.url), (Q $r.group), $r.priority, (Q $r.title), (Q $r.kw), $r.crawl, $r.meta, $r.content, $r.links, $r.schema, $r.other) -join ',') }
+[void]$sb.AppendLine('url,group,priority,title,kw,crawl,meta,content,links,schema,other,aeo,geo,aisig')
+foreach ($r in $rows) { [void]$sb.AppendLine(((Q $r.url), (Q $r.group), $r.priority, (Q $r.title), (Q $r.kw), $r.crawl, $r.meta, $r.content, $r.links, $r.schema, $r.other, $r.aeo, $r.geo, (Q $r.aisig)) -join ',') }
 [IO.File]::WriteAllText((Join-Path $dir 'crawl_audit.csv'), $sb.ToString(), $enc)
 
 # ---- issues CSV with persistent first_seen / resolved tracking ----

@@ -58,6 +58,7 @@ export async function buildState(db) {
     };
     const a = auditM.get(path);
     if (a && a.scores) { o.chk = { ...a.scores }; if (!o.title && a.title) o.title = a.title; }
+    if (a && a.signals) o.ai = a.signals;      // AEO / GEO check results from the crawler, shown on the AEO & GEO tab
     const lm = lhM.get(path + '|mobile'), ld = lhM.get(path + '|desktop');
     if (lm) o.lh.m = { p: lm.performance, s: lm.seo };
     if (ld) o.lh.d = { p: ld.performance, s: ld.seo };
