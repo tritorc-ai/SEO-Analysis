@@ -9,6 +9,7 @@ import { askJson } from './llm.js';
 const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 const bad = (m, status = 400) => Object.assign(new Error(m), { own: true, status });
 const mem = new Map();
+const pending = new Map();
 let loaded = false;
 
 function load() {
@@ -65,6 +66,14 @@ export async function getSteps(b) {
   const hit = mem.get(key);
   if (hit) return { ...hit.v, cached: true, source: 'groq' };
   if (b.cacheOnly) return { steps: null };
+  // Two people asking for the same new item at the same moment share ONE Groq call.
+  if (pending.has(key)) return pending.get(key);
+  const run = fresh(b, title, issue, key).finally(() => pending.delete(key));
+  pending.set(key, run);
+  return run;
+}
+
+async function fresh(b, title, issue, key) {
   const user = (issue ? 'Crawler issue' : 'Checklist item') + (b.id ? ' ' + clean(b.id, 12) : '') + ': ' + title + '\nSection: ' + (clean(b.section, 60) || 'SEO') + '\nScope: ' + (b.site ? 'the whole website' : 'one page' + (clean(b.url, 200) ? ' (' + clean(b.url, 200) + ')' : '')) + '\nWhat the dashboard currently sees: ' + (clean(b.evidence, 300) || 'no data for this item');
   let ai;
   try { ai = await askJson({ system: issue ? SYSTEM + ISSUE : SYSTEM, user, maxTokens: 3500, effort: 'low', temperature: 0.3, timeoutMs: 60000 }); }
