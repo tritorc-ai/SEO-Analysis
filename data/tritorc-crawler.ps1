@@ -52,6 +52,11 @@ if ($OnlyNew -or $All) {
     $g = if ($p.Count -gt 1) { $p[1].Trim() } else { 'Corporate' }; $pr = if ($p.Count -gt 2) { $p[2].Trim() } else { '2' }
     $pages += [pscustomobject]@{ Path = $u; Group = $g; Pri = $pr }
   }
+  # also every page the dashboard already lists (pages Google Analytics or Search Console reported, e.g. brand-new pages), so a new page is crawled on the next daily run
+  foreach ($m in [regex]::Matches($rawApi, '"url":"(/[^"]*)","group":"([^"]*)"')) {
+    $u = $m.Groups[1].Value; if ($u -match '\s|^/\)|%20|[?#]' -or $done.ContainsKey($u) -or $seen.ContainsKey($u) -or $seen.ContainsKey($u.TrimEnd('/'))) { continue }
+    $seen[$u] = 1; $pages += [pscustomobject]@{ Path = $u; Group = $m.Groups[2].Value; Pri = '3' }
+  }
   # also every page in the website's sitemap that the registry does not have yet (new pages have no traffic, so the registry never lists them)
   $smFile = Join-Path $PSScriptRoot 'sitemap-pages.ps1'
   if (Test-Path $smFile) {

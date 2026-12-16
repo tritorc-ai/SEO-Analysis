@@ -24,7 +24,12 @@ export async function runGsc(db) {
     const windowEnd = dayDate(ymd(e));
     const ops = Object.entries(agg).map(([path, v]) => ({ updateOne: { filter: { siteId, path, source: 'gsc', windowEnd }, update: { $set: { windowDays: 28, ...v } }, upsert: true } }));
     if (ops.length) await db.collection('page_metrics').bulkWrite(ops, { ordered: false });
-    if (e === end) pageCount = ops.length;
+    if (e === end) {
+      pageCount = ops.length;
+      // a page Google shows that we have no record of (new pages) gets one, so the dashboard lists it and the daily crawl picks it up
+      const pops = Object.keys(agg).filter((p) => p.startsWith('/') && !/[\s?#]|%20|^\/\)/.test(p) && p.length < 300).map((path) => ({ updateOne: { filter: { siteId, path }, update: { $setOnInsert: { group: 'Corporate', priority: 3, region: 'Global', title: null, targetKeyword: null, indexStatus: 'Not inspected', active: true, firstSeen: new Date() } }, upsert: true } }));
+      if (pops.length) await db.collection('pages').bulkWrite(pops, { ordered: false });
+    }
   }
 
   // queries (current window)

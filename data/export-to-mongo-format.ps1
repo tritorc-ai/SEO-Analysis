@@ -84,7 +84,7 @@ Write-Coll 'audit_runs' @(, [ordered]@{ siteId = $SiteId; runId = $runId; starte
 Write-Coll 'issues' ($L['issues'] | ForEach-Object { [ordered]@{ siteId = $SiteId; issueKey = $_['id']; path = $_['url']; type = $_['type']; severity = $_['sev']; status = $_['status']; owner = $_['owner']; firstSeen = (D $_['first']); lastSeen = (D $_['last']); resolvedAt = $(if ($_['status'] -eq 'Resolved') { D $_['last'] } else { $null }); evidence = $_['evidence']; fix = $_['fix'] } })
 
 # audience_snapshots
-$mix = $L['mix']; Write-Coll 'audience_snapshots' @(, [ordered]@{ siteId = $SiteId; windowEnd = $wEnd; windowDays = 28; device = $mix['device']; country = $mix['country'] })
+$mix = $L['mix']; if ($mix) { Write-Coll 'audience_snapshots' @(, [ordered]@{ siteId = $SiteId; windowEnd = $wEnd; windowDays = 28; device = $mix['device']; country = $mix['country'] }) }   # skipped when tritorc_data.json holds no live data (the crawler files below do not need it)
 
 # ga4_event_catalog (from the earlier console pull)
 $ev = Join-Path $dir 'ga4_events_snapshot.json'
