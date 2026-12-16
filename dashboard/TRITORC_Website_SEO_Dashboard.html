@@ -1154,7 +1154,19 @@ function ckKey(v){v=String(v||'').trim();if(!v)return'';if(/^[a-z0-9-]+(\.[a-z0-
  try{const b=new URL(S.site),u=new URL(v,b),h=s=>s.replace(/^www\./,'');if(h(u.host)==h(b.host))return decodeURI(u.pathname)+u.search;return u.href}catch(e){return v.startsWith('/')?v:'/'+v}}
 // Only clean page paths from the registry and the crawl: malformed URLs (spaces, encoded characters, pasted fragments) and PDF files are left out of the list.
 const ckClean=u=>/^\/[A-Za-z0-9\-._~\/]*$/.test(u)&&!/^\/_/.test(u)&&!/\.pdf$/i.test(u);
-function ckUrls(){const s=new Set();regPages().forEach(r=>ckClean(r.u)&&s.add(r.u));Object.keys(D().pages||{}).forEach(u=>ckClean(u)&&s.add(u));const K=CKS();K.urls.forEach(u=>s.add(u));Object.keys(K.st).forEach(u=>{if(!ckIsSite(u))s.add(u)});return[...s].sort((a,b)=>a=='/'?-1:b=='/'?1:a.localeCompare(b))}
+// Checklist page filters: Page type (Website / PPC) and Subdirectory, shared with the other views (CTYP, CSEC). Country and language are the Region menu.
+const ckPageOf=u=>(D().pages||{})[u.split('?')[0]]||{url:u.split('?')[0]};
+function ckFilt(list){const tb=list.filter(u=>typOk(ckPageOf(u))),secN={};tb.forEach(u=>{const k=secOf(ckPageOf(u));secN[k]=(secN[k]||0)+1});
+ return tb.filter(u=>{const k=secOf(ckPageOf(u));return CSEC=='all'||(CSEC=='__other'?secN[k]==1:k==CSEC)})}
+function ckPF(){const base=ckUrlsAll(),nPpc=base.filter(u=>isPpc(ckPageOf(u))).length,tb=base.filter(u=>typOk(ckPageOf(u))),secN={};tb.forEach(u=>{const k=secOf(ckPageOf(u));secN[k]=(secN[k]||0)+1});
+ const o=(v,l)=>'<option value="'+v+'"'+(CSEC==v?' selected':'')+'>'+l+'</option>',secs=Object.entries(secN).filter(z=>z[1]>1).sort((a,b)=>b[1]-a[1]),single=Object.values(secN).filter(n=>n==1).length;
+ const seg=[['all','All pages ('+base.length+')'],['web','Website ('+(base.length-nPpc)+')'],['ppc','PPC pages ('+nPpc+')']].map(z=>'<button class="'+(CTYP==z[0]?'on':'')+'" onclick="ckPType(\''+z[0]+'\')">'+z[1]+'</button>').join('');
+ const dirty=CTYP!='all'||CSEC!='all';
+ return '<div class="fg"><label>Page type</label><span class="seg">'+seg+'</span></div><div class="fg ckw"><label>Subdirectory</label><select onchange="ckSubdir(this.value)">'+o('all','All subdirectories ('+tb.length+')')+secs.map(([k,n])=>o(k,'/'+k.replace('(home)','')+(k=='(home)'?' (home pages)':'')+' ('+n+')')).join('')+(single?o('__other','Other single-page folders ('+single+')'):'')+(CSEC!='all'&&CSEC!='__other'&&!secN[CSEC]?o(CSEC,'/'+CSEC+' (0)'):'')+'</select></div>'+(dirty?'<div class="fg"><label>&nbsp;</label><button class="b" onclick="ckPType(\'all\')">Reset</button></div>':'')}
+function ckPType(v){CTYP=v;CSEC='all';const K=CKS();K.region='all';if(K.url&&!ckUrls().includes(K.url))K.url='';save();go()}
+function ckSubdir(v){CSEC=v;const K=CKS();K.region='all';if(K.url&&!ckUrls().includes(K.url))K.url='';save();go()}
+function ckUrls(){return ckFilt(ckUrlsAll())}
+function ckUrlsAll(){const s=new Set();regPages().forEach(r=>ckClean(r.u)&&s.add(r.u));Object.keys(D().pages||{}).forEach(u=>ckClean(u)&&s.add(u));const K=CKS();K.urls.forEach(u=>s.add(u));Object.keys(K.st).forEach(u=>{if(!ckIsSite(u))s.add(u)});return[...s].sort((a,b)=>a=='/'?-1:b=='/'?1:a.localeCompare(b))}
 function ckCtx(){const d=D(),dd=d.daily||{},since=n=>Object.entries(dd).filter(([k])=>k>=iso(addD(TODAY,-n))).map(([,v])=>v);
  return{ses:T(since(30),'sessions'),imp:T(since(30),'impr'),upN:T(since(7),'upN'),iss:issues(),hasIss:(d.issues||[]).length>0,paths:new Set([...Object.keys(d.pages||{}),...regPages().map(r=>r.u)])}}
 // Evaluate every parameter for one page. Mode 'a' = the tick follows the automatic check; 'm' = the tick was set by hand.
@@ -1187,7 +1199,7 @@ VIEWS.seochk=function(){ckLoad();const K=CKS(),x=ckCtx(),allU=ckUrls(),urls=allU
  const p=u?(D().pages||{})[u.split('?')[0]]:null,live=u?(/^https?:/.test(u)?u:S.site.replace(/\/+$/,'')+u):S.site.replace(/\/+$/,'')+(K.region&&K.region!='all'&&K.region!='global'?'/'+K.region:'');
  const segB=(arr,cur,k)=>`<span class="seg">${arr.map(z=>`<button class="${cur==z[0]?'on':''}" onclick="ckSet('${k}','${z[0]}')">${z[1]}</button>`).join('')}</span>`;
  const opt=(v,l,c)=>`<option value="${ckEsc(v)}" ${c==v?'selected':''}>${ckEsc(l)}</option>`;
- const bar=`<div class="fbar ckbar"><div class="fg ckw"><label>Region</label><select onchange="ckSetReg(this.value)">${ckRegOpts(allU,K.region||'all')}</select></div>
+ const bar=`<div class="fbar ckbar">${ckPF()}<div class="fg ckw"><label>Country / language</label><select onchange="ckSetReg(this.value)">${ckRegOpts(allU,K.region||'all')}</select></div>
  <div class="fg ckw"><label>Page</label><select onchange="ckOpen(this.value,1)">${opt('',K.region&&K.region!='all'?'Whole region '+ckRegName(K.region)+' · site-wide parameters for this region':'Whole site · site-wide parameters only',u)}${urls.map(z=>opt(z,z,u)).join('')}</select></div>
  <div class="fg ckw"><label>Or insert a page URL</label><span class="ckin"><input id="ckurl" placeholder="${ckEsc(S.site.replace(/\/+$/,''))}/products/…" onkeydown="if(event.key=='Enter')ckOpen(this.value)"><button class="b pri" onclick="ckOpen(document.getElementById('ckurl').value)">Check</button></span></div>
  <div class="fg"><label>Show</label>${segB([['all','All'],['pend','Pending'],['done','Done'],['conf','Overrides']],K.show,'show')}</div>
