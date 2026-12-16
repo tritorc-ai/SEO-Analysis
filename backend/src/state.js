@@ -1,5 +1,6 @@
 // Rebuilds, from MongoDB, the exact data shape the dashboard uses (S.live + a few settings).
 import { cfg } from './config.js';
+import { sitemapPaths, normPath, groupOf } from './sitemap.js';
 
 const iso = (d) => (d instanceof Date ? d : new Date(d)).toISOString().slice(0, 10);
 const latestBy = (arr, keyFn, dateFn) => {
@@ -49,8 +50,17 @@ export async function buildState(db) {
   const auditM = latestBy(audits, (x) => x.path, (x) => x.runId);
   const cwOf = (x) => (x ? { lcp: x.lcpSeconds, inp: x.inpMs, cls: x.cls } : null);
 
+  // Pages the dashboard should list: the ones with a record, plus every page that has search or crawl data, plus every page in the sitemap
+  // (new pages have no traffic yet, so nothing else would ever add them). Extra pages show "no data" until the next sync or crawl.
+  const known = new Set(pages.map((p) => normPath(p.path))), extra = new Map();
+  const junk = (p) => !p || p[0] !== '/' || /[\s?#]|%20|^\/\)/.test(p) || p.length > 300;
+  const addExtra = (path) => { if (junk(path)) return; const k = normPath(path); if (!known.has(k) && !extra.has(k)) extra.set(k, path); };
+  for (const x of pm) addExtra(x.path);
+  for (const a of audits) addExtra(a.path);
+  for (const p of await sitemapPaths()) addExtra(p);
+  const allPages = pages.concat([...extra.values()].map((path) => ({ path, group: groupOf(path), priority: 3, region: 'Global', title: null, targetKeyword: null, indexStatus: 'Not inspected' })));
   const outPages = {};
-  for (const p of pages) {
+  for (const p of allPages) {
     const path = p.path, inReg = lhM.has(path + '|mobile') || lhM.has(path + '|desktop') || p.inRegistry;
     const o = {
       url: path, group: p.group || 'Corporate', pri: p.priority || 3, region: p.region || 'Global', title: p.title || '', kw: p.targetKeyword || '',
@@ -88,7 +98,7 @@ export async function buildState(db) {
 
   return {
     source: 'mongodb', generatedAt: new Date().toISOString(), site: site?.url || cfg.siteUrl, brand: site?.brandTerms || 'tritorc', reg, lastSync,
-    counts: { days: Object.keys(daily).length, pages: pages.length, queries: queries.length, issues: outIssues.length },
+    counts: { days: Object.keys(daily).length, pages: allPages.length, queries: queries.length, issues: outIssues.length },
     live: { daily, pages: outPages, queries, issues: outIssues, bl: null, mix, ssl }
   };
 }

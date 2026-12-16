@@ -52,6 +52,13 @@ if ($OnlyNew -or $All) {
     $g = if ($p.Count -gt 1) { $p[1].Trim() } else { 'Corporate' }; $pr = if ($p.Count -gt 2) { $p[2].Trim() } else { '2' }
     $pages += [pscustomobject]@{ Path = $u; Group = $g; Pri = $pr }
   }
+  # also every page in the website's sitemap that the registry does not have yet (new pages have no traffic, so the registry never lists them)
+  $smFile = Join-Path $PSScriptRoot 'sitemap-pages.ps1'
+  if (Test-Path $smFile) {
+    . $smFile; $before = $pages.Count
+    foreach ($sp in (Get-SitemapPaths $site)) { if ($seen.ContainsKey($sp) -or $seen.ContainsKey($sp + '/') -or $done.ContainsKey($sp) -or $done.ContainsKey($sp + '/')) { continue }; $seen[$sp] = 1; $pages += [pscustomobject]@{ Path = $sp; Group = (Get-GroupOf $sp); Pri = '3' } }
+    Write-Host "Sitemap: added $($pages.Count - $before) pages that were not in the registry"
+  }
   $pages = @($pages | Sort-Object { [int]$_.Pri })
   Write-Host "Live registry: pages to crawl = $($pages.Count)"
   } catch { if ($OnlyNew) { throw }; Write-Host "WARNING: live registry unavailable ($($_.Exception.Message)); using the saved file registry" }

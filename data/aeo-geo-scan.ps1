@@ -31,6 +31,9 @@ elseif (Test-Path $dataFile) {
   $mr = [regex]::Match((Get-Content $dataFile -Raw -Encoding UTF8), '"reg":"((?:[^"\\]|\\.)*)"')
   if ($mr.Success) { $paths = @(([regex]::Unescape($mr.Groups[1].Value) -split "`n") | ForEach-Object { ($_.Trim() -split ',')[0].Trim() } | Where-Object { $_ -match '^/' -and $_ -notmatch '\s|%20' } | Select-Object -Unique) }
 }
+# plus every page in the website's sitemap (new pages have no traffic, so they are in no list yet)
+$smFile = Join-Path $dir 'sitemap-pages.ps1'
+if (Test-Path $smFile) { . $smFile; $have = @{}; foreach ($q in $paths) { $have[$q.TrimEnd('/')] = 1 }; $add = @(Get-SitemapPaths $site | Where-Object { -not $have.ContainsKey($_.TrimEnd('/')) }); if ($add.Count) { Write-Host "Sitemap: $($add.Count) more pages that were not in your list"; $paths = @($paths) + $add } }
 if (-not $paths.Count) { throw 'No pages found. Put crawl_audit.csv (or tritorc_data.json) in this folder.' }
 $paths = @($paths | Select-Object -First $Limit)
 Write-Host "Site: $site   Pages to scan for AEO / GEO: $($paths.Count)   (nothing else is re-scored)"

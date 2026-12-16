@@ -6,6 +6,7 @@ export const cfg = {
   dbName: e.MONGODB_DB || 'tritorc_seo',
   siteId: e.SITE_ID || 'tritorc',
   siteUrl: (e.SITE_URL || 'https://www.tritorc.com').replace(/\/+$/, ''),
+  sitemapUrl: e.SITEMAP_URL === 'off' ? 'off' : (e.SITEMAP_URL || (e.SITE_URL || 'https://www.tritorc.com').replace(/\/+$/, '') + '/sitemap.xml'),   // SITEMAP_URL=off switches the sitemap pages off
   ga4Property: e.GA4_PROPERTY_ID,
   gscProperty: e.GSC_PROPERTY,
   saFile: e.GOOGLE_SERVICE_ACCOUNT_FILE,
