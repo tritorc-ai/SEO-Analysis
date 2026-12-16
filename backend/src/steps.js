@@ -52,7 +52,8 @@ const BUILTIN = [
   [/slow/i, B('A slow server makes the page slower for visitors and for Google.', ['Check the page speed in PageSpeed Insights.', 'Turn on caching or static generation for this page.', 'Check heavy database or API calls on the page and trim them.', 'Re-crawl and check the response time.'], 'Hosting, Next.js caching, PageSpeed Insights', 'The server answers in under 1 second.')],
   [/lang/i, B('The language attribute helps Google show the page to the right people.', ['Open the root layout.', 'Set the lang attribute on the html tag (for example en, or en-IN).', 'Publish and check view source.'], 'Root layout (app/layout.tsx)', 'The html tag has a lang attribute.')]
 ];
-const builtin = (title) => { const m = BUILTIN.find((x) => x[0].test(title)); return m ? m[1] : null; };
+const generic = (title) => B('Finishing this keeps the site healthy for Google and for visitors.', ['Open the item "' + title.slice(0, 120) + '" and read what it asks for.', 'Find where it is set up: the website code, the CMS, or an account or tool.', 'Make the change and save or publish it.', 'Check it worked (view the page, or open the tool and look), then tick it as done.'], 'Website code, CMS or the tool named in the item', 'You can see the change working.');
+const builtin = (title) => { const m = BUILTIN.find((x) => x[0].test(title)); return m ? m[1] : generic(title); };
 
 // { id, title, section, site, evidence, url, kind: 'issue'|undefined, cacheOnly } -> { why, steps, where, done, cached } or { steps: null } when cacheOnly and nothing is saved yet
 export async function getSteps(b) {
