@@ -15,13 +15,16 @@ export function buildClarity(snaps, pages) {
   if (!snaps.length) return null;
   const three = snaps.filter((s) => s.windowDays === 3), latest = three[three.length - 1] || null;
   const daily = snaps.filter((s) => s.windowDays === 1).slice(-60).map((s) => ({ date: iso(s.date), ...pickKeys(s) }));
+  // one row per day with the behaviour of each device over the last 24 hours (history behind the device chart)
+  const pc = (x) => (x ? x.sessionsPct : 0);
+  const devDaily = snaps.filter((s) => s.windowDays === 1 && s.deviceBehaviour).map((s) => ({ date: iso(s.date), devices: s.deviceBehaviour.map((d) => ({ device: d.device, sessions: d.sessions, rage: pc(d.rageClicks), dead: pc(d.deadClicks), quick: pc(d.quickbacks) })) }));
   const maxD = pages.reduce((m, x) => Math.max(m, +new Date(x.date)), 0);
-  const rows = pages.filter((x) => +new Date(x.date) === maxD).sort((a, b) => b.sessions - a.sessions).slice(0, 300)
+  const rows = pages.filter((x) => +new Date(x.date) === maxD).sort((a, b) => b.sessions - a.sessions).slice(0, 1000)
     .map(({ path, sessions, botSessions, users, scrollDepth, totalTime, activeTime, deadClicks, rageClicks, quickbacks, excessiveScroll, scriptErrors, errorClicks }) => ({ path, sessions, botSessions, users, scrollDepth, totalTime, activeTime, deadClicks, rageClicks, quickbacks, excessiveScroll, scriptErrors, errorClicks }));
   return {
     fetchedAt: latest ? latest.fetchedAt : null, date: latest ? iso(latest.date) : null,
     site: latest ? { ...pickKeys(latest), browsers: latest.browsers || [], devices: latest.devices || [], os: latest.os || [], countries: latest.countries || [], referrers: latest.referrers || [], popular: latest.popular || [] } : null,
-    channels: latest ? latest.channels || [] : [], devices: latest ? latest.deviceBehaviour || [] : [], daily, pages: rows
+    channels: latest ? latest.channels || [] : [], devDaily, daily, pages: rows
   };
 }
 

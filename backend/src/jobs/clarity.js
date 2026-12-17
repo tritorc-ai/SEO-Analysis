@@ -1,7 +1,7 @@
 // Microsoft Clarity: session behaviour (rage clicks, dead clicks, quick-backs, scroll depth, engagement time) for the whole site,
 // each traffic channel and each page, plus device / browser / OS / country mix and top referrers.
 // Uses the Clarity data-export API with a project API token (CLARITY_API_TOKEN). The token is never logged.
-// Limits: 10 calls per project per day and only the last 1-3 days per call. One run uses 3 calls (5 on the first run of a day: the 24-hour snapshot and the per-device split) and runs are
+// Limits: 10 calls per project per day and only the last 1-3 days per call. One run uses 3 calls (5 on the first run of a day: the 24-hour snapshot and its per-device split) and runs are
 // at least CLARITY_MIN_HOURS apart, so the daily budget is never exceeded (day total: 5 + 3 calls with the default 12 hours). History accumulates in MongoDB.
 // Stored: "clarity_snapshots" (one per window and day: site totals + mixes + channels) and "clarity_pages" (one row per page and day).
 import { cfg, ymd, dayDate, log } from '../config.js';
@@ -77,32 +77,32 @@ export async function runClarity(db, f = fetch, now = new Date()) {
   const siteId = cfg.siteId, today = ymd(now), host = new URL(cfg.siteUrl).hostname.replace(/^www\./, '');
   // the API allows 10 calls a day: a full run only happens every CLARITY_MIN_HOURS
   const last = await db.collection('sync_log').find({ siteId, source: 'clarity', status: 'ok' }).sort({ finishedAt: -1 }).limit(1).next();
-  const today3 = await db.collection('clarity_snapshots').findOne({ siteId, windowDays: 3, date: dayDate(today) }, { projection: { deviceBehaviour: 1 } });
-  const full = !last || !today3 || now - new Date(last.finishedAt) >= cfg.clarity.minHours * 36e5;
-  const needDevice = !today3 || !today3.deviceBehaviour;       // the per-device split is fetched once a day
+  const today1 = await db.collection('clarity_snapshots').findOne({ siteId, windowDays: 1, date: dayDate(today) }, { projection: { deviceBehaviour: 1 } });
+  const full = !last || !today1 || now - new Date(last.finishedAt) >= cfg.clarity.minHours * 36e5;
   const get = (p) => clarityGet(cfg.clarity.token, p, f);
+  const daily = (extra) => db.collection('clarity_snapshots').updateOne({ siteId, windowDays: 1, date: dayDate(today) }, { $set: { siteId, windowDays: 1, date: dayDate(today), fetchedAt: now, ...extra } }, { upsert: true });
+  const needDevice = !today1 || !today1.deviceBehaviour;       // the per-device split of the last 24 hours is stored once a day: it is the daily history behind the device chart
   if (!full && !needDevice) return { skipped: true, msg: `skipped: last run ${new Date(last.finishedAt).toISOString().slice(0, 16)}Z, runs are at least ${cfg.clarity.minHours} h apart (Clarity allows 10 calls a day)` };
   if (!full) {                                                  // only the missing per-device split (1 call); does not count as a sync, so the next full run is not delayed
-    const deviceBehaviour = deviceRows(await get({ numOfDays: '3', dimension1: 'Device' }));
-    await db.collection('clarity_snapshots').updateOne({ siteId, windowDays: 3, date: dayDate(today) }, { $set: { deviceBehaviour } });
+    const deviceBehaviour = deviceRows(await get({ numOfDays: '1', dimension1: 'Device' }));
+    await daily({ deviceBehaviour });
     return { skipped: true, msg: `device split only (${deviceBehaviour.length} devices)` };
   }
-  const snap = (windowDays, extra) => db.collection('clarity_snapshots').updateOne({ siteId, windowDays, date: dayDate(today) }, { $set: { siteId, windowDays, date: dayDate(today), fetchedAt: now, ...extra } }, { upsert: true });
+  const snap3 = (extra) => db.collection('clarity_snapshots').updateOne({ siteId, windowDays: 3, date: dayDate(today) }, { $set: { siteId, windowDays: 3, date: dayDate(today), fetchedAt: now, ...extra } }, { upsert: true });
   // 1. site totals for the last 3 days, with device / browser / OS / country / referrer mixes
   const overall = await get({ numOfDays: '3' });
   // 2. by traffic channel
   const channels = channelRows(await get({ numOfDays: '3', dimension1: 'Channel' }));
-  const deviceBehaviour = needDevice ? deviceRows(await get({ numOfDays: '3', dimension1: 'Device' })) : null;   // 3b. by device (once a day)
-  await snap(3, { ...overallSnapshot(overall), channels, ...(deviceBehaviour ? { deviceBehaviour } : {}) });
+  await snap3({ ...overallSnapshot(overall), channels });
   // 3. by page
   const pages = pageRows(await get({ numOfDays: '3', dimension1: 'URL' }), host);
   const ops = pages.map((p) => ({ updateOne: { filter: { siteId, path: p.path, date: dayDate(today) }, update: { $set: { ...p, siteId, windowDays: 3, fetchedAt: now } }, upsert: true } }));
   if (ops.length) await db.collection('clarity_pages').bulkWrite(ops, { ordered: false });
-  // 4. the last 24 hours, once a day: this is what builds the daily trend (the API itself never goes back further than 3 days)
-  const hasDaily = await db.collection('clarity_snapshots').findOne({ siteId, windowDays: 1, date: dayDate(today) }, { projection: { _id: 1 } });
-  if (!hasDaily) await snap(1, overallSnapshot(await get({ numOfDays: '1' })));
-  // keep 120 days of history
-  const cut = dayDate(ymd(new Date(now - 120 * 864e5)));
-  await db.collection('clarity_snapshots').deleteMany({ siteId, date: { $lt: cut } }); await db.collection('clarity_pages').deleteMany({ siteId, date: { $lt: cut } });
-  return { msg: `${pages.length} pages, ${channels.length} channels, 3-day window${hasDaily ? '' : ' + 24 h snapshot'}` };
+  // 4. the last 24 hours, once a day, with the per-device split: this is what builds the daily trend (the API itself never goes back further than 3 days)
+  if (!today1) await daily({ ...overallSnapshot(await get({ numOfDays: '1' })), deviceBehaviour: deviceRows(await get({ numOfDays: '1', dimension1: 'Device' })) });
+  else if (needDevice) await daily({ deviceBehaviour: deviceRows(await get({ numOfDays: '1', dimension1: 'Device' })) });
+  // keep the daily history for about 2 years and the (larger) per-page rows for 120 days
+  await db.collection('clarity_snapshots').deleteMany({ siteId, date: { $lt: dayDate(ymd(new Date(now - 800 * 864e5))) } });
+  await db.collection('clarity_pages').deleteMany({ siteId, date: { $lt: dayDate(ymd(new Date(now - 120 * 864e5))) } });
+  return { msg: `${pages.length} pages, ${channels.length} channels, 3-day window${today1 ? '' : ' + 24 h snapshot'}` };
 }

@@ -29,8 +29,11 @@ The job is also part of `live` and `all`, so the scheduled runs keep it current 
   One run uses 3 calls (5 on the first run of a day, adding the 24-hour snapshot and the per-device split), and runs are
   at least `CLARITY_MIN_HOURS` apart, so the half-hourly `live` run is safe: it skips Clarity until the gap has passed.
   With the default 12 hours that is 8 calls a day, leaving 2 spare for manual runs. Do not lower the gap below 12 hours.
-* Because of the 3-day reach, the job stores a 3-day snapshot (channels, mixes, per-page rows) and one 24-hour
-  snapshot per day in MongoDB (`clarity_snapshots`, `clarity_pages`, kept 120 days). The daily sparklines on the tab
-  appear from the second day and fill in as snapshots accumulate.
+* Because of the 3-day reach, the job stores a 3-day snapshot (channels, mixes) and per-page rows (kept 120 days), plus one
+  24-hour snapshot per day with its per-device split (kept about 2 years) in MongoDB (`clarity_snapshots`,
+  `clarity_pages`). The daily sparklines and the **Frustration by device** chart (range, Day/Week/Month/Quarter/Year and
+  device filters) are built from those daily snapshots, so they start at the first run and grow by one day each day;
+  earlier days cannot be loaded from Clarity.
+* The page table is paged (100 pages per page); the backend sends up to 1,000 pages.
 * Bot sessions are reported by Clarity separately and are not counted in the session totals.
 * Only pages on the site's own host (`SITE_URL`) are listed; query strings are dropped and rows for the same page are merged.
