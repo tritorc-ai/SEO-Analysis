@@ -17,3 +17,4 @@ services:
       - { key: MONGODB_URI, sync: false }
       - { key: API_TOKEN, sync: false }          # long random string; the same value goes into Vercel and nowhere else
       - { key: PAID_FEED_TOKEN, sync: false }    # optional
+      - { key: CLARITY_API_TOKEN, sync: false }  # optional: Microsoft Clarity data-export token (backend/SETUP_CLARITY.md)

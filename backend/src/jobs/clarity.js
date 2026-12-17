@@ -1,0 +1,98 @@
+// Microsoft Clarity: session behaviour (rage clicks, dead clicks, quick-backs, scroll depth, engagement time) for the whole site,
+// each traffic channel and each page, plus device / browser / OS / country mix and top referrers.
+// Uses the Clarity data-export API with a project API token (CLARITY_API_TOKEN). The token is never logged.
+// Limits: 10 calls per project per day and only the last 1-3 days per call. One run uses 3 calls (4 on the first run of a day) and runs are
+// at least CLARITY_MIN_HOURS apart, so the daily budget is never exceeded. History accumulates in MongoDB.
+// Stored: "clarity_snapshots" (one per window and day: site totals + mixes + channels) and "clarity_pages" (one row per page and day).
+import { cfg, ymd, dayDate, log } from '../config.js';
+
+const API = 'https://www.clarity.ms/export-data/api/v1/project-live-insights';
+const COUNT_METRICS = { DeadClickCount: 'deadClicks', RageClickCount: 'rageClicks', QuickbackClick: 'quickbacks', ExcessiveScroll: 'excessiveScroll', ScriptErrorCount: 'scriptErrors', ErrorClickCount: 'errorClicks' };
+const num = (v) => { const x = +v; return Number.isFinite(x) ? x : null; };
+const r2 = (v) => (v == null ? null : Math.round(v * 100) / 100);
+
+export async function clarityGet(token, params, f = fetch) {
+  const r = await f(API + '?' + new URLSearchParams(params), { headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' } });
+  if (r.status === 401 || r.status === 403) throw new Error('Clarity: the API token was rejected (HTTP ' + r.status + '). Generate a new one under Settings > Data export.');
+  if (r.status === 429) throw new Error('Clarity: daily limit of 10 API calls reached; the next run will retry.');
+  if (!r.ok) throw new Error('Clarity: HTTP ' + r.status);
+  const d = await r.json().catch(() => null);
+  if (!Array.isArray(d)) throw new Error('Clarity: unexpected response');
+  return d;
+}
+
+// One block of metrics -> { sessions, bots, users, ... }. `row(metric)` picks the matching information row (whole site, a channel or a URL).
+export function summarise(metrics, pick = (info) => info[0]) {
+  const by = Object.fromEntries(metrics.map((m) => [m.metricName, m.information || []]));
+  const t = pick(by.Traffic || []) || {}, e = pick(by.EngagementTime || []) || {}, s = pick(by.ScrollDepth || []) || {};
+  const out = { sessions: num(t.totalSessionCount) ?? 0, botSessions: num(t.totalBotSessionCount) ?? 0, users: num(t.distinctUserCount) ?? 0,
+    pagesPerSession: r2(num(t.pagesPerSessionPercentage)), scrollDepth: r2(num(s.averageScrollDepth)), totalTime: num(e.totalTime), activeTime: num(e.activeTime) };
+  for (const [name, key] of Object.entries(COUNT_METRICS)) {
+    const x = pick(by[name] || []) || {};
+    out[key] = { sessionsPct: r2(num(x.sessionsWithMetricPercentage)) ?? 0, pageViews: num(x.pagesViews) ?? 0, total: num(x.subTotal) ?? 0 };
+  }
+  return out;
+}
+
+const top = (arr, n, key = 'name', val = 'sessionsCount') => (arr || []).slice(0, n).map((x) => ({ name: x[key], sessions: num(x[val]) ?? 0 }));
+const listOf = (metrics, name) => (metrics.find((m) => m.metricName === name) || {}).information || [];
+
+export function overallSnapshot(metrics) {
+  return { ...summarise(metrics), browsers: top(listOf(metrics, 'Browser'), 8), devices: top(listOf(metrics, 'Device'), 5), os: top(listOf(metrics, 'OS'), 8),
+    countries: top(listOf(metrics, 'Country'), 10), referrers: top(listOf(metrics, 'ReferrerUrl'), 10), popular: top(listOf(metrics, 'PopularPages'), 10, 'url', 'visitsCount') };
+}
+
+export function channelRows(metrics) {
+  const rows = listOf(metrics, 'Traffic');
+  return rows.map((t) => ({ channel: t.Channel || 'Unknown', ...summarise(metrics, (info) => info.find((x) => x.Channel === t.Channel)) })).filter((c) => c.sessions > 0 || c.botSessions > 0);
+}
+
+// Pages: only this site's pages; query strings and fragments are dropped and rows for the same page are merged.
+export function pageRows(metrics, siteHost) {
+  const merged = new Map();
+  const norm = (u) => { try { const x = new URL(u); if (x.hostname.replace(/^www\./, '') !== siteHost) return null; return (x.pathname.replace(/\/+$/, '') || '/'); } catch { return null; } };
+  const w = (a, b) => (a || 0) + (b || 0);
+  for (const t of listOf(metrics, 'Traffic')) {
+    const path = norm(t.Url); if (!path || !(t.totalSessionCount > 0)) continue;
+    const row = merged.get(path) || { path, sessions: 0, botSessions: 0, users: 0, ppsSum: 0, _scroll: 0, _scrollW: 0, _time: 0, _active: 0 };
+    row.sessions = w(row.sessions, t.totalSessionCount); row.botSessions = w(row.botSessions, t.totalBotSessionCount); row.users = w(row.users, t.distinctUserCount);
+    merged.set(path, row);
+  }
+  const each = (name, fn) => { for (const x of listOf(metrics, name)) { const path = norm(x.Url), row = path && merged.get(path); if (row) fn(row, x); } };
+  for (const [name, key] of Object.entries(COUNT_METRICS)) each(name, (row, x) => { const c = (row[key] ||= { sessionsWith: 0, pageViews: 0, total: 0 }); c.sessionsWith += (num(x.sessionsCount) || 0) * (num(x.sessionsWithMetricPercentage) || 0) / 100; c.pageViews += num(x.pagesViews) || 0; c.total += num(x.subTotal) || 0; });
+  each('ScrollDepth', (row, x) => { const s = (merged.get(norm(x.Url)).sessions || 1); row._scroll += (num(x.averageScrollDepth) || 0) * s; row._scrollW += s; });
+  each('EngagementTime', (row, x) => { row._time += (num(x.totalTime) || 0); row._active += (num(x.activeTime) || 0); row._n = (row._n || 0) + 1; });
+  return [...merged.values()].map((r) => {
+    const o = { path: r.path, sessions: r.sessions, botSessions: r.botSessions, users: r.users, scrollDepth: r.sessions && r._scrollW ? r2(r._scroll / r._scrollW) : null,
+      totalTime: r._n ? Math.round(r._time / r._n) : null, activeTime: r._n ? Math.round(r._active / r._n) : null };
+    for (const key of Object.values(COUNT_METRICS)) { const c = r[key] || { sessionsWith: 0, pageViews: 0, total: 0 }; o[key] = { sessionsPct: r.sessions ? r2(c.sessionsWith / r.sessions * 100) : 0, pageViews: c.pageViews, total: c.total }; }
+    return o;
+  }).sort((a, b) => b.sessions - a.sessions);
+}
+
+export async function runClarity(db, f = fetch, now = new Date()) {
+  if (!cfg.clarity.token) throw new Error('CLARITY_API_TOKEN is not set in .env (Clarity > Settings > Data export > Generate new API token)');
+  const siteId = cfg.siteId, today = ymd(now), host = new URL(cfg.siteUrl).hostname.replace(/^www\./, '');
+  // the API allows 10 calls a day: do nothing when a run succeeded recently
+  const last = await db.collection('sync_log').find({ siteId, source: 'clarity', status: 'ok', skipped: { $ne: true } }).sort({ finishedAt: -1 }).limit(1).next();
+  if (last && now - new Date(last.finishedAt) < cfg.clarity.minHours * 36e5) return { skipped: true, msg: `skipped: last run ${new Date(last.finishedAt).toISOString().slice(0, 16)}Z, runs are at least ${cfg.clarity.minHours} h apart (Clarity allows 10 calls a day)` };
+
+  const get = (p) => clarityGet(cfg.clarity.token, p, f);
+  const snap = (windowDays, extra) => db.collection('clarity_snapshots').updateOne({ siteId, windowDays, date: dayDate(today) }, { $set: { siteId, windowDays, date: dayDate(today), fetchedAt: now, ...extra } }, { upsert: true });
+  // 1. site totals for the last 3 days, with device / browser / OS / country / referrer mixes
+  const overall = await get({ numOfDays: '3' });
+  // 2. by traffic channel
+  const channels = channelRows(await get({ numOfDays: '3', dimension1: 'Channel' }));
+  await snap(3, { ...overallSnapshot(overall), channels });
+  // 3. by page
+  const pages = pageRows(await get({ numOfDays: '3', dimension1: 'URL' }), host);
+  const ops = pages.map((p) => ({ updateOne: { filter: { siteId, path: p.path, date: dayDate(today) }, update: { $set: { ...p, siteId, windowDays: 3, fetchedAt: now } }, upsert: true } }));
+  if (ops.length) await db.collection('clarity_pages').bulkWrite(ops, { ordered: false });
+  // 4. the last 24 hours, once a day: this is what builds the daily trend (the API itself never goes back further than 3 days)
+  const hasDaily = await db.collection('clarity_snapshots').findOne({ siteId, windowDays: 1, date: dayDate(today) }, { projection: { _id: 1 } });
+  if (!hasDaily) await snap(1, overallSnapshot(await get({ numOfDays: '1' })));
+  // keep 120 days of history
+  const cut = dayDate(ymd(new Date(now - 120 * 864e5)));
+  await db.collection('clarity_snapshots').deleteMany({ siteId, date: { $lt: cut } }); await db.collection('clarity_pages').deleteMany({ siteId, date: { $lt: cut } });
+  return { msg: `${pages.length} pages, ${channels.length} channels, 3-day window${hasDaily ? '' : ' + 24 h snapshot'}` };
+}

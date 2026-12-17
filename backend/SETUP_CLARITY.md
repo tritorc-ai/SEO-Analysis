@@ -1,0 +1,35 @@
+# Microsoft Clarity (the "Microsoft Clarity" dashboard tab)
+
+Shows real-visitor behaviour next to the SEO data: rage clicks, dead clicks, quick-backs, excessive scrolling,
+script errors, scroll depth, session and active time, plus channel, device, browser, OS, country, referrer and
+per-page breakdowns.
+
+## 1. Get the API token
+1. Open Clarity, choose the project, then **Settings > Data export**.
+2. **Generate new API token**, give it a name (for example `SEO-Dashboard`) and copy the value.
+   Clarity shows it only once. Existing tokens keep working; delete the ones you no longer use.
+
+## 2. Put it in `backend/.env`
+```
+CLARITY_API_TOKEN=<the token>
+# optional: minimum hours between Clarity calls (default 12)
+CLARITY_MIN_HOURS=12
+```
+On Render, add `CLARITY_API_TOKEN` as an environment variable of the `tritorc-seo-api` service.
+Never commit the token; `.env` is git-ignored.
+
+## 3. Load the data
+```
+npm run ingest -- clarity
+```
+The job is also part of `live` and `all`, so the scheduled runs keep it current without extra setup.
+
+## Limits to know about
+* Clarity allows **10 API calls per project per day** and only reaches back **1 to 3 days**.
+  One run uses 3 calls (4 on the first run of a day), and runs are at least `CLARITY_MIN_HOURS` apart, so the
+  half-hourly `live` run is safe: it skips Clarity until the gap has passed. Do not lower the gap below 8 hours.
+* Because of the 3-day reach, the job stores a 3-day snapshot (channels, mixes, per-page rows) and one 24-hour
+  snapshot per day in MongoDB (`clarity_snapshots`, `clarity_pages`, kept 120 days). The daily sparklines on the tab
+  appear from the second day and fill in as snapshots accumulate.
+* Bot sessions are reported by Clarity separately and are not counted in the session totals.
+* Only pages on the site's own host (`SITE_URL`) are listed; query strings are dropped and rows for the same page are merged.

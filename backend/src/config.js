@@ -45,3 +45,6 @@ export const log = (...a) => console.log(new Date().toISOString().replace('T', '
 export const ymd = (d) => d.toISOString().slice(0, 10);
 export const addDays = (d, n) => new Date(d.getTime() + n * 864e5);
 export const dayDate = (s) => new Date(s + 'T00:00:00Z');
+// Microsoft Clarity data-export API (Clarity > Settings > Data export > Generate new API token). The API allows only 10 calls per project per day
+// and at most the last 3 days, so the job keeps its own history in MongoDB and never runs more often than CLARITY_MIN_HOURS (default 12).
+cfg.clarity = { token: e.CLARITY_API_TOKEN, minHours: Math.max(1, Number(e.CLARITY_MIN_HOURS || 12)) };
