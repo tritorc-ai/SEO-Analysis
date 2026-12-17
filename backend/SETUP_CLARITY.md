@@ -34,6 +34,12 @@ The job is also part of `live` and `all`, so the scheduled runs keep it current 
   `clarity_pages`). The daily sparklines and the **Frustration by device** chart (range, Day/Week/Month/Quarter/Year and
   device filters) are built from those daily snapshots, so they start at the first run and grow by one day each day;
   earlier days cannot be loaded from Clarity.
+* **Backfill (run once):** Clarity answers only "the last 1, 2 or 3 days", but the 2-day window minus the 1-day window is the
+  day before, and 3-day minus 2-day is the day before that. `npm run ingest -- claritybackfill` does this (6 calls) and stores
+  the last 3 days at once, so the device chart and sparklines start with 3 days instead of 1. Days already stored are not
+  overwritten. Derived days have no distinct-user count, and their dates are rolling 24-hour windows ending at the time of the run.
+  Nothing older than 3 days can be recovered from Clarity.
+* Every call is counted per UTC day in `clarity_usage`; a run that would go over `CLARITY_DAILY_CALLS` (default 10) is skipped.
 * The page table is paged (100 pages per page); the backend sends up to 1,000 pages.
 * Bot sessions are reported by Clarity separately and are not counted in the session totals.
 * Only pages on the site's own host (`SITE_URL`) are listed; query strings are dropped and rows for the same page are merged.

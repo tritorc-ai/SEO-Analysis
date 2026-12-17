@@ -72,6 +72,51 @@ export function pageRows(metrics, siteHost) {
   }).sort((a, b) => b.sessions - a.sessions);
 }
 
+// Clarity can only answer "the last N days" (N = 1, 2 or 3), never a past day. A shorter window lies inside a longer one, so the day
+// that is in the 2-day window but not in the 1-day window is the difference of the two (and 3-day minus 2-day for the day before).
+// Counts subtract directly; averages are re-weighted by sessions. Distinct users cannot be subtracted, so they stay empty for derived days.
+const COUNT_KEYS = Object.values(COUNT_METRICS), AVG_KEYS = ['pagesPerSession', 'scrollDepth', 'totalTime', 'activeTime'];
+export function subtractSummary(a, b) {                          // a = longer window, b = the shorter window inside it
+  const S = a.sessions - (b ? b.sessions : 0); if (!(S > 0)) return null;
+  const bs = b || { sessions: 0, botSessions: 0 }, out = { sessions: S, botSessions: Math.max(0, a.botSessions - bs.botSessions), users: null };
+  for (const k of AVG_KEYS) out[k] = a[k] == null ? null : r2(Math.max(0, (a[k] * a.sessions - (bs[k] || 0) * bs.sessions) / S));
+  for (const k of COUNT_KEYS) { const x = a[k], y = bs[k] || { sessionsPct: 0, pageViews: 0, total: 0 };
+    out[k] = { sessionsPct: r2(Math.max(0, (x.sessionsPct * a.sessions - y.sessionsPct * bs.sessions) / S)), pageViews: Math.max(0, x.pageViews - y.pageViews), total: Math.max(0, x.total - y.total) }; }
+  return out;
+}
+export function subtractDevices(long, short) {
+  const by = new Map((short || []).map((d) => [d.device, d]));
+  return long.map((d) => { const { device, ...rest } = d, s = subtractSummary(rest, by.get(device)); return s && { device, ...s }; }).filter(Boolean);
+}
+
+// Clarity's daily limit, counted per UTC day in "clarity_usage" so that no run (scheduled or manual) can go over it.
+async function useCalls(db, siteId, today, n) { await db.collection('clarity_usage').updateOne({ siteId, date: today }, { $inc: { calls: n } }, { upsert: true }); }
+async function callsUsed(db, siteId, today) { const u = await db.collection('clarity_usage').findOne({ siteId, date: today }); return u ? u.calls || 0 : 0; }
+
+// One-off: fills in the two days before today from the 1-, 2- and 3-day windows (6 calls: site totals and per-device split for each window).
+// Run it once with: npm run ingest -- claritybackfill. Days that already have a stored snapshot are left alone.
+export async function runClarityBackfill(db, f = fetch, now = new Date()) {
+  if (!cfg.clarity.token) throw new Error('CLARITY_API_TOKEN is not set in .env');
+  const siteId = cfg.siteId, today = ymd(now), used = await callsUsed(db, siteId, today);
+  if (used + 6 > cfg.clarity.dailyCalls) return { skipped: true, msg: `backfill needs 6 Clarity calls but ${used} of ${cfg.clarity.dailyCalls} were already used today (UTC); run it again tomorrow` };
+  const get = async (p) => { await useCalls(db, siteId, today, 1); return clarityGet(cfg.clarity.token, p, f); };
+  const win = {};
+  for (const n of [1, 2, 3]) win[n] = { o: overallSnapshot(await get({ numOfDays: String(n) })), d: deviceRows(await get({ numOfDays: String(n), dimension1: 'Device' })) };
+  const col = db.collection('clarity_snapshots'), saved = [];
+  const put = async (offset, o, d, overwrite) => {
+    if (!o) return;                                                 // the longer window held no extra sessions
+    const date = dayDate(ymd(new Date(now - offset * 864e5))), q = { siteId, windowDays: 1, date };
+    const have = await col.findOne(q, { projection: { deviceBehaviour: 1 } });
+    if (have && have.deviceBehaviour && !overwrite) return;
+    await col.updateOne(q, { $set: { ...q, fetchedAt: now, ...o, deviceBehaviour: d, ...(offset ? { derived: true } : {}) } }, { upsert: true }); saved.push(ymd(date));
+  };
+  await put(0, win[1].o, win[1].d, true);                           // today = the exact last 24 hours
+  const mix = (o) => { const { browsers, devices, os, countries, referrers, popular, ...sum } = o; return sum; };
+  await put(1, subtractSummary(mix(win[2].o), mix(win[1].o)), subtractDevices(win[2].d, win[1].d), false);
+  await put(2, subtractSummary(mix(win[3].o), mix(win[2].o)), subtractDevices(win[3].d, win[2].d), false);
+  return { skipped: true, msg: `backfilled ${saved.length} daily snapshot(s): ${saved.join(', ') || 'none (already stored)'}` };
+}
+
 export async function runClarity(db, f = fetch, now = new Date()) {
   if (!cfg.clarity.token) throw new Error('CLARITY_API_TOKEN is not set in .env (Clarity > Settings > Data export > Generate new API token)');
   const siteId = cfg.siteId, today = ymd(now), host = new URL(cfg.siteUrl).hostname.replace(/^www\./, '');
@@ -79,9 +124,11 @@ export async function runClarity(db, f = fetch, now = new Date()) {
   const last = await db.collection('sync_log').find({ siteId, source: 'clarity', status: 'ok' }).sort({ finishedAt: -1 }).limit(1).next();
   const today1 = await db.collection('clarity_snapshots').findOne({ siteId, windowDays: 1, date: dayDate(today) }, { projection: { deviceBehaviour: 1 } });
   const full = !last || !today1 || now - new Date(last.finishedAt) >= cfg.clarity.minHours * 36e5;
-  const get = (p) => clarityGet(cfg.clarity.token, p, f);
+  const get = async (p) => { await useCalls(db, siteId, today, 1); return clarityGet(cfg.clarity.token, p, f); };
   const daily = (extra) => db.collection('clarity_snapshots').updateOne({ siteId, windowDays: 1, date: dayDate(today) }, { $set: { siteId, windowDays: 1, date: dayDate(today), fetchedAt: now, ...extra } }, { upsert: true });
   const needDevice = !today1 || !today1.deviceBehaviour;       // the per-device split of the last 24 hours is stored once a day: it is the daily history behind the device chart
+  const planned = full ? 3 + (today1 ? (needDevice ? 1 : 0) : 2) : 1, used = await callsUsed(db, siteId, today);
+  if ((full || needDevice) && used + planned > cfg.clarity.dailyCalls) return { skipped: true, msg: `skipped: this run needs ${planned} Clarity calls but ${used} of ${cfg.clarity.dailyCalls} were already used today (UTC)` };
   if (!full && !needDevice) return { skipped: true, msg: `skipped: last run ${new Date(last.finishedAt).toISOString().slice(0, 16)}Z, runs are at least ${cfg.clarity.minHours} h apart (Clarity allows 10 calls a day)` };
   if (!full) {                                                  // only the missing per-device split (1 call); does not count as a sync, so the next full run is not delayed
     const deviceBehaviour = deviceRows(await get({ numOfDays: '1', dimension1: 'Device' }));
