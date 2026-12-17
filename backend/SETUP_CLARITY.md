@@ -1,8 +1,8 @@
 # Microsoft Clarity (the "Microsoft Clarity" dashboard tab)
 
 Shows real-visitor behaviour next to the SEO data: rage clicks, dead clicks, quick-backs, excessive scrolling,
-script errors, scroll depth, session and active time, plus channel, device, browser, OS, country, referrer and
-per-page breakdowns.
+script errors, scroll depth, session and active time, plus a frustration-by-device chart and channel, device,
+browser, OS, country, referrer and per-page breakdowns.
 
 ## 1. Get the API token
 1. Open Clarity, choose the project, then **Settings > Data export**.
@@ -26,8 +26,9 @@ The job is also part of `live` and `all`, so the scheduled runs keep it current 
 
 ## Limits to know about
 * Clarity allows **10 API calls per project per day** and only reaches back **1 to 3 days**.
-  One run uses 3 calls (4 on the first run of a day), and runs are at least `CLARITY_MIN_HOURS` apart, so the
-  half-hourly `live` run is safe: it skips Clarity until the gap has passed. Do not lower the gap below 8 hours.
+  One run uses 3 calls (5 on the first run of a day, adding the 24-hour snapshot and the per-device split), and runs are
+  at least `CLARITY_MIN_HOURS` apart, so the half-hourly `live` run is safe: it skips Clarity until the gap has passed.
+  With the default 12 hours that is 8 calls a day, leaving 2 spare for manual runs. Do not lower the gap below 12 hours.
 * Because of the 3-day reach, the job stores a 3-day snapshot (channels, mixes, per-page rows) and one 24-hour
   snapshot per day in MongoDB (`clarity_snapshots`, `clarity_pages`, kept 120 days). The daily sparklines on the tab
   appear from the second day and fill in as snapshots accumulate.

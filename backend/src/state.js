@@ -21,7 +21,7 @@ export function buildClarity(snaps, pages) {
   return {
     fetchedAt: latest ? latest.fetchedAt : null, date: latest ? iso(latest.date) : null,
     site: latest ? { ...pickKeys(latest), browsers: latest.browsers || [], devices: latest.devices || [], os: latest.os || [], countries: latest.countries || [], referrers: latest.referrers || [], popular: latest.popular || [] } : null,
-    channels: latest ? latest.channels || [] : [], daily, pages: rows
+    channels: latest ? latest.channels || [] : [], devices: latest ? latest.deviceBehaviour || [] : [], daily, pages: rows
   };
 }
 
