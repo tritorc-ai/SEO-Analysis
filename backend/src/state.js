@@ -9,14 +9,35 @@ const latestBy = (arr, keyFn, dateFn) => {
   return m;
 };
 
+// Clarity only exposes the last 1-3 days per call, so history comes from the snapshots the job stored.
+const CL_KEEP = ['sessions', 'botSessions', 'users', 'pagesPerSession', 'scrollDepth', 'totalTime', 'activeTime', 'deadClicks', 'rageClicks', 'quickbacks', 'excessiveScroll', 'scriptErrors', 'errorClicks'];
+const pickKeys = (o) => Object.fromEntries(CL_KEEP.map((k) => [k, o[k]]));
+export function buildClarity(snaps, pages) {
+  if (!snaps.length) return null;
+  const three = snaps.filter((s) => s.windowDays === 3), latest = three[three.length - 1] || null;
+  const daily = snaps.filter((s) => s.windowDays === 1).slice(-60).map((s) => ({ date: iso(s.date), ...pickKeys(s) }));
+  // one row per day with the behaviour of each device over the last 24 hours (history behind the device chart)
+  const pc = (x) => (x ? x.sessionsPct : 0);
+  const devDaily = snaps.filter((s) => s.windowDays === 1 && s.deviceBehaviour).map((s) => ({ date: iso(s.date), devices: s.deviceBehaviour.map((d) => ({ device: d.device, sessions: d.sessions, rage: pc(d.rageClicks), dead: pc(d.deadClicks), quick: pc(d.quickbacks) })) }));
+  const maxD = pages.reduce((m, x) => Math.max(m, +new Date(x.date)), 0);
+  const rows = pages.filter((x) => +new Date(x.date) === maxD).sort((a, b) => b.sessions - a.sessions).slice(0, 1000)
+    .map(({ path, sessions, botSessions, users, scrollDepth, totalTime, activeTime, deadClicks, rageClicks, quickbacks, excessiveScroll, scriptErrors, errorClicks }) => ({ path, sessions, botSessions, users, scrollDepth, totalTime, activeTime, deadClicks, rageClicks, quickbacks, excessiveScroll, scriptErrors, errorClicks }));
+  return {
+    fetchedAt: latest ? latest.fetchedAt : null, date: latest ? iso(latest.date) : null,
+    site: latest ? { ...pickKeys(latest), browsers: latest.browsers || [], devices: latest.devices || [], os: latest.os || [], countries: latest.countries || [], referrers: latest.referrers || [], popular: latest.popular || [] } : null,
+    channels: latest ? latest.channels || [] : [], devDaily, daily, pages: rows
+  };
+}
+
 export async function buildState(db) {
   const siteId = cfg.siteId, col = (n) => db.collection(n).find({ siteId });
-  const [pages, ga4d, gscd, pm, qs, lh, cw, audits, issues, aud, syncs, site, upd, upm] = await Promise.all([
+  const [pages, ga4d, gscd, pm, qs, lh, cw, audits, issues, aud, syncs, site, upd, upm, clSnaps, clPages] = await Promise.all([
     col('pages').toArray(), col('ga4_daily').sort({ date: 1 }).toArray(), col('gsc_daily').sort({ date: 1 }).toArray(),
     col('page_metrics').toArray(), col('queries').toArray(), col('lighthouse_runs').toArray(), col('cwv_field').toArray(),
     col('page_audits').toArray(), col('issues').toArray(), col('audience_snapshots').sort({ windowEnd: -1 }).limit(1).toArray(),
     col('sync_log').toArray(), db.collection('sites').findOne({ siteId }),
-    col('uptime_daily').toArray(), col('uptime_monitors').toArray()
+    col('uptime_daily').toArray(), col('uptime_monitors').toArray(),
+    col('clarity_snapshots').sort({ date: 1 }).toArray(), col('clarity_pages').toArray()
   ]);
 
   // daily
@@ -36,6 +57,9 @@ export async function buildState(db) {
   const upDay = {}; for (const r of upd) (upDay[iso(r.date)] ||= []).push(r.uptimePct);
   for (const [k, v] of Object.entries(upDay)) { const o = (daily[k] = daily[k] || {}); o.upOk = Math.round(v.reduce((a, b) => a + b, 0) / v.length * 1000) / 1000; o.upN = 100; }
   const sslDates = upm.map((m) => m.sslExpires).filter(Boolean).sort(), ssl = sslDates[0] || null;      // soonest certificate expiry
+
+  // Microsoft Clarity: newest 3-day snapshot, the daily 24-hour snapshots (trend) and the newest per-page rows
+  const clarity = buildClarity(clSnaps, clPages);
 
   // per-page lookups
   const pmLatest = (src) => latestBy(pm.filter((x) => x.source === src), (x) => x.path, (x) => +new Date(x.windowEnd));
@@ -99,6 +123,6 @@ export async function buildState(db) {
   return {
     source: 'mongodb', generatedAt: new Date().toISOString(), site: site?.url || cfg.siteUrl, brand: site?.brandTerms || 'tritorc', reg, lastSync,
     counts: { days: Object.keys(daily).length, pages: allPages.length, queries: queries.length, issues: outIssues.length },
-    live: { daily, pages: outPages, queries, issues: outIssues, bl: null, mix, ssl }
+    live: { daily, pages: outPages, queries, issues: outIssues, bl: null, mix, ssl, clarity }
   };
 }

@@ -55,3 +55,6 @@ export const dayDate = (s) => new Date(s + 'T00:00:00Z');
 cfg.groq = { key: e.GROQ_API_KEY, model: (e.GROQ_MODEL || 'openai/gpt-oss-120b').trim(), api: (e.GROQ_API || 'https://api.groq.com/openai/v1').trim(),
   limit: Math.max(1, parseInt(e.GROQ_DAILY_LIMIT || '15', 10) || 15), cacheMs: 6 * 3600e3, usageFile: fileURLToPath(new URL('../data/groq-usage.json', import.meta.url)), stepsFile: fileURLToPath(new URL('../data/steps.json', import.meta.url)) };
 cfg.fixes = { adminKey: e.FIX_ADMIN_KEY, store: e.FIX_STORE || fileURLToPath(new URL('../data/fix-requests.json', import.meta.url)) };
+// Microsoft Clarity data-export API (Clarity > Settings > Data export > Generate new API token). The API allows only 10 calls per project per day
+// and at most the last 3 days, so the job keeps its own history in MongoDB and never runs more often than CLARITY_MIN_HOURS (default 12).
+cfg.clarity = { token: e.CLARITY_API_TOKEN, minHours: Math.max(1, Number(e.CLARITY_MIN_HOURS || 12)), dailyCalls: Number(e.CLARITY_DAILY_CALLS || 10) };
