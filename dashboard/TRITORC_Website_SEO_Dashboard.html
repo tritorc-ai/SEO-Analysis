@@ -1528,7 +1528,7 @@ function rpAgg(tab,W,dm){const K=MDS(),src=rpSrc(tab),key=[tab.id,W.a,W.b,W.pa,W
  if(!(tab.id=='medium'||tab.struct)){const fi=ks.map(()=>new Map());st.forEach(v=>ks.forEach((k,j)=>{const x=String(v[k]);if(!fi[j].has(x))fi[j].set(x,fi[j].size)}));const tyO=x=>x=='Paid'?0:x=='Organic'?1:2;st.sort((a,b)=>{for(let j=0;j<ks.length;j++){const d=(ks[j]=='type'?tyO(a.type)-tyO(b.type):0)||fi[j].get(String(a[ks[j]]))-fi[j].get(String(b[ks[j]]));if(d)return d}return 0})}
  const okS=v=>(K.type=='all'||!ks.includes('type')||v.type==K.type)&&(K.team=='all'||!ks.includes('team')||String(v.team).toLowerCase()==K.team.toLowerCase());
  const list=st.filter(okS).map(v=>{const o=M.get(kOf(v));return{v,o,lab:tab.lab(v),team:o?o.team:v.team,type:o?o.type:v.type}});
- const out={list,T,P,days,src,cov:wC,covP:wP};RPC.set(key,out);return out}
+ const out={list,T,P,days,src,cov:wC,covP:wP&&(Date.parse(wP[1])-Date.parse(wP[0]))>=(Date.parse(W.pb)-Date.parse(W.pa))*.5?wP:null};RPC.set(key,out);return out}
 
 /* ---------- insights: what is going right, what is going wrong, what to do next ---------- */
 const rpB=s=>'<b>'+ckEsc(s)+'</b>',rpPct=(v,d=0)=>v==null?'—':(v*100).toFixed(d)+'%',rpChg=(c,p)=>p?((c-p)/p):null;
