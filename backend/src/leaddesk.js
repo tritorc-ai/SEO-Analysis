@@ -8,14 +8,14 @@ const LD = { url: (e.LEADDESK_URL || 'https://leaddesk.tritorc.com/api/terminal/
 const ERP = { url: (e.ERP_URL || '').replace(/\/+$/, ''), key: e.ERP_KEY || '', secret: e.ERP_SECRET || '' };
 export const leaddeskReady = () => !!LD.key;
 
-const s = (v) => String(v == null ? '' : v).trim();
-const n = (v) => { const x = +String(v == null ? '' : v).replace(/[,\s]/g, ''); return Number.isFinite(x) ? x : 0; };
-const day = (v) => { const m = /^(\d{4}-\d{2}-\d{2})/.exec(s(v)); return m ? m[1] : ''; };
+export const s = (v) => String(v == null ? '' : v).trim();
+export const n = (v) => { const x = +String(v == null ? '' : v).replace(/[,\s]/g, ''); return Number.isFinite(x) ? x : 0; };
+export const day = (v) => { const m = /^(\d{4}-\d{2}-\d{2})/.exec(s(v)); return m ? m[1] : ''; };
 // The Lead Desk's own rules (public/shared.js in the CRM), so the numbers match what the team sees there
 const isQuote = (l) => !!s(l['Quotation Sent Date']) || n(l['Quotation Value']) > 0 || !!s(l['Quotation No']) || /quotation sent/i.test(l.Disposition || '');
 const isSale = (l) => /won|^sale/i.test(l.Disposition || '') || n(l['Revenue Generated']) > 0;
-const isLost = (l) => /lost/i.test(l.Disposition || '');
-const isRej = (l) => /reject|junk|unqual/i.test(l.Disposition || '') || (!isSale(l) && !isLost(l) && !!s(l['Rejected Reason']));
+export const isLost = (l) => /lost/i.test(l.Disposition || '');
+export const isRej = (l) => /reject|junk|unqual/i.test(l.Disposition || '') || (!isSale(l) && !isLost(l) && !!s(l['Rejected Reason']));
 
 async function getJson(url, headers, ms = 90_000) {
   const r = await fetch(url, { headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(ms) });
@@ -57,8 +57,8 @@ async function erpData() {
 }
 
 /* ---------- cache: the Lead Desk is read at most every 5 minutes, ERPNext every 15 ---------- */
-const C = { ld: null, ldAt: 0, erp: null, erpAt: 0, erpErr: '', busy: null };
-async function load() {
+export const C = { ld: null, ldAt: 0, erp: null, erpAt: 0, erpErr: '', busy: null };
+export async function load() {
   if (C.busy) return C.busy;
   C.busy = (async () => {
     try {
@@ -75,23 +75,20 @@ async function load() {
 }
 
 // INR per unit of a currency: the Lead Desk's latest rate, else its fallback table
-function inrRate(cur) {
+export function inrRate(cur) {
   cur = s(cur).toUpperCase(); if (!cur || cur === 'INR') return 1;
-  const r = (C.ld.rates || []).find((x) => x.key === cur + '|latest'); if (r && r.rate > 0) return r.rate;
-  return +C.ld.fallback[cur] || null;
+  const r = ((C.ld && C.ld.rates) || []).find((x) => x.key === cur + '|latest'); if (r && r.rate > 0) return r.rate;
+  return +((C.ld && C.ld.fallback) || {})[cur] || null;
 }
 
 // Google Ads accounts belong to one team each; Meta and LinkedIn spend is not split by team ("Group-wide").
-const TEAM_OF_ACCOUNT = [[/india/i, 'Domestic'], [/apac/i, 'APAC'], [/me export/i, 'UAE (Exports)'], [/gcc|uae/i, 'UAE'], [/usa/i, 'USA'], [/europe|\beu\b/i, 'Europe'], [/latam/i, 'LATAM']];
-const PLATFORM = { google: 'Google Ads', meta: 'Meta Ads', linkedin: 'LinkedIn Ads' };
+export const TEAM_OF_ACCOUNT = [[/india/i, 'Domestic'], [/apac/i, 'APAC'], [/me export/i, 'UAE (Exports)'], [/gcc|uae/i, 'UAE'], [/usa/i, 'USA'], [/europe|\beu\b/i, 'Europe'], [/latam/i, 'LATAM']];
+export const PLATFORM = { google: 'Google Ads', meta: 'Meta Ads', linkedin: 'LinkedIn Ads' };
 
-function build(db, paid, from, to) {
-  const { leads } = C.ld, rows = new Map(), combos = new Map();
-  const add = (date, type, team, medium, f) => {
-    const k = [date, type, team, medium].join('|');
-    let o = rows.get(k); if (!o) rows.set(k, (o = { date, type, team, medium, spends: 0, leads: 0, rejected: 0, lost: 0, feedback_pending: 0, contact_established: 0, quotes: 0, quote_value: 0, sales: 0, sales_value: 0 }));
-    for (const [x, v] of Object.entries(f)) o[x] += v;
-  };
+// One fact per Lead Desk lead dated inside the range, with the ERPNext quotations and sales orders found for it.
+// Shared by the medium table and every other report tab, so all of them count a lead the same way.
+export function leadFacts(from, to) {
+  const { leads } = C.ld, out = [], combos = new Map();
   // ERPNext lookups: quotation -> lead, via the lead's Quotation No, or its ERP/CRM Ref No / Deal No (an ERPNext CRM Deal, Lead or Opportunity)
   const E = C.erp, qBy = new Map(), qOfParty = new Map(), oppsOf = new Map(), soOfQ = new Map();
   if (E) {
@@ -115,11 +112,29 @@ function build(db, paid, from, to) {
     }
     if (date < from || date > to) continue;   // ERP orders of leads outside the range were still marked as linked above
     const d = s(l.Disposition), sale = sos.length > 0 || isSale(l), quote = quotes.length > 0 || isQuote(l) || sale;
-    add(date, type, team, medium, {
+    out.push({
+      l, date, type, team, medium, d, sale, quote,
+      quote_value: quotes.length ? quotes.reduce((a, q) => a + n(q.base_net_total), 0) : n(l['Quote Value INR']),
+      sales_value: sos.length ? sos.reduce((a, x) => a + E.so.get(x).v, 0) : n(l['Revenue INR'])
+    });
+  }
+  return { facts: out, combos, usedSo, E };
+}
+
+function build(db, paid, from, to) {
+  const rows = new Map();
+  const add = (date, type, team, medium, f) => {
+    const k = [date, type, team, medium].join('|');
+    let o = rows.get(k); if (!o) rows.set(k, (o = { date, type, team, medium, spends: 0, leads: 0, rejected: 0, lost: 0, feedback_pending: 0, contact_established: 0, quotes: 0, quote_value: 0, sales: 0, sales_value: 0 }));
+    for (const [x, v] of Object.entries(f)) o[x] += v;
+  };
+  const { facts, combos, usedSo, E } = leadFacts(from, to);
+  for (const x of facts) {
+    const l = x.l, d = x.d;
+    add(x.date, x.type, x.team, x.medium, {
       leads: 1, rejected: isRej(l) ? 1 : 0, lost: isLost(l) ? 1 : 0,
       feedback_pending: !d || /feedback pending/i.test(d) ? 1 : 0, contact_established: /contact established/i.test(d) ? 1 : 0,
-      quotes: quote ? 1 : 0, quote_value: quotes.length ? quotes.reduce((a, q) => a + n(q.base_net_total), 0) : n(l['Quote Value INR']),
-      sales: sale ? 1 : 0, sales_value: sos.length ? sos.reduce((a, x) => a + E.so.get(x).v, 0) : n(l['Revenue INR'])
+      quotes: x.quote ? 1 : 0, quote_value: x.quote_value, sales: x.sale ? 1 : 0, sales_value: x.sales_value
     });
   }
   // paid spends (INR) by platform and, for Google Ads, by team

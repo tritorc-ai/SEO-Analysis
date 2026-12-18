@@ -6,6 +6,8 @@ import { buildState } from './state.js';
 import { paidFeed } from './jobs/paid.js';
 import { listChecklist, saveChecklist, ensureChecklistIndex } from './checklist.js';
 import { mediumDaily, mediums } from './leaddesk.js';
+import { reportDaily } from './reports.js';
+import { gzipSync } from 'node:zlib';
 import { inspectIssue, githubConfigured } from './github.js';
 import { handleFixes } from './fixes/api.js';
 
@@ -57,6 +59,14 @@ const server = http.createServer(async (req, res) => {
       const to = d('to', new Date().toISOString().slice(0, 10)), from = d('from', to.slice(0, 4) - 1 + '-04-01');
       const out = await mediumDaily(await getDb(), from <= to ? from : to, from <= to ? to : from);
       res.writeHead(out.error ? 503 : 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(out));
+    }
+    // The other report tabs (device, campaign, keyword, landing page, geography, product, industry, funnel, attribution, time, ROI): /api/leaddesk/report-daily?report=campaign&from=&to=
+    if (req.method === 'GET' && url.pathname === '/api/leaddesk/report-daily') {
+      const d = (k, dflt) => (/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get(k) || '') ? url.searchParams.get(k) : dflt);
+      const to = d('to', new Date().toISOString().slice(0, 10)), from = d('from', to.slice(0, 4) - 1 + '-04-01');
+      const out = await reportDaily(await getDb(), url.searchParams.get('report') || '', from <= to ? from : to, from <= to ? to : from);
+      const body = JSON.stringify(out), gz = !out.error && /\bgzip\b/.test(req.headers['accept-encoding'] || '');   // a year of daily rows is several MB: compress it
+      res.writeHead(out.error ? (out.error === 'unknown report' ? 400 : 503) : 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(gz ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {}) }); return res.end(gz ? gzipSync(body) : body);
     }
     if (req.method === 'GET' && url.pathname === '/api/leaddesk/mediums') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(await mediums()));

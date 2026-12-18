@@ -128,6 +128,33 @@ export async function runPaid(db, f = fetch, get = gget) {
   return msg;
 }
 
+/* ---------- Meta ad level (creative report): one row per ad and day, collection "paid_ad_rows" ---------- */
+export async function runMetaAds(db, f = fetch) {
+  const P = cfg.paid; if (!(P.meta.token && P.meta.accounts.length)) return 'skipped: no Meta credentials in .env';
+  const days = Math.max(P.days, Number(process.env.META_AD_DAYS || 120)), to = ymd(new Date()), from = ymd(addDays(new Date(), -days)), siteId = cfg.siteId, now = new Date(), ops = [];
+  for (const raw of P.meta.accounts) {
+    const id = String(raw).replace(/^act_/, '');
+    let url = `https://graph.facebook.com/${P.meta.ver}/act_${id}/insights?` + new URLSearchParams({
+      level: 'ad', time_increment: '1', time_range: JSON.stringify({ since: from, until: to }), limit: '500',
+      fields: 'ad_id,ad_name,adset_name,campaign_id,campaign_name,objective,impressions,reach,clicks,inline_link_clicks,spend,actions,account_currency,account_name'
+    });
+    for (let i = 0; i < 200 && url; i++) {
+      const d = await j(f, url, { headers: { Authorization: 'Bearer ' + P.meta.token } });
+      for (const r of d.data || []) {
+        const A = (t) => num((r.actions || []).find((z) => z.action_type === t)?.value), account = `${r.account_name || 'Meta'} · act_${id}`;
+        const doc = { platform: 'meta', account, adId: String(r.ad_id), ad: r.ad_name || '(unnamed ad)', adset: r.adset_name || '', cid: String(r.campaign_id || ''), campaign: r.campaign_name || '(unnamed)', type: r.objective || null, currency: r.account_currency || null,
+          impressions: num(r.impressions), reach: num(r.reach), clicks: num(r.inline_link_clicks ?? r.clicks), spend: num(r.spend), conversions: A('lead'), lpv: A('landing_page_view') };
+        ops.push({ updateOne: { filter: { siteId, date: dayDate(r.date_start), platform: 'meta', account, adId: doc.adId }, update: { $set: { ...doc, date: dayDate(r.date_start), siteId, fetchedAt: now } }, upsert: true } });
+      }
+      url = d.paging?.next || null;
+    }
+  }
+  const col = db.collection('paid_ad_rows');
+  await col.createIndex({ siteId: 1, date: 1, platform: 1, account: 1, adId: 1 }, { unique: true });
+  for (let i = 0; i < ops.length; i += 1000) await col.bulkWrite(ops.slice(i, i + 1000), { ordered: false });
+  return `meta ${ops.length} ad rows (${from} to ${to})`;
+}
+
 /* ---------- the feed the dashboard reads: { currency, rows[], payments[] } ---------- */
 export async function paidFeed(db, platform, days = 90) {
   const q = { siteId: cfg.siteId, date: { $gte: dayDate(ymd(addDays(new Date(), -Math.min(2600, Math.max(1, days))))) } };

@@ -1,6 +1,6 @@
 // Usage: node --env-file=.env src/ingest.js <ga4|gsc|psi|crux|rum|paid|uptime|init|all|live|deep>  (or several, comma separated: ga4,gsc)
 //   live = the quick jobs that keep the numbers current (ga4, gsc, rum, paid, uptime; about a minute)
-//   deep = the slow checks (psi = Lighthouse for every page, crux)
+//   deep = the slow checks (psi = Lighthouse for every page, crux, ga4dims = GA4 by device / country / landing page / hour for the report tabs)
 import { cfg, log } from './config.js';
 import { getDb, closeDb } from './db.js';
 import { runGa4 } from './jobs/ga4.js';
@@ -8,8 +8,9 @@ import { runGsc } from './jobs/gsc.js';
 import { runPsi } from './jobs/psi.js';
 import { runCrux } from './jobs/crux.js';
 import { runRum } from './jobs/rum.js';
-import { runPaid } from './jobs/paid.js';
+import { runPaid, runMetaAds } from './jobs/paid.js';
 import { runUptime } from './jobs/uptime.js';
+import { runGa4Dims } from './jobs/ga4dims.js';
 
 // One-off: mark the pages that already have Lighthouse runs as "registry" pages (the ones PageSpeed/CrUX check).
 async function runInit(db) {
@@ -24,9 +25,9 @@ async function runCrawlLog(db) {
   return 'crawler run logged';
 }
 
-const JOBS = { init: runInit, ga4: runGa4, gsc: runGsc, psi: runPsi, crux: runCrux, rum: runRum, paid: runPaid, uptime: runUptime, crawllog: runCrawlLog };
+const JOBS = { init: runInit, ga4: runGa4, gsc: runGsc, psi: runPsi, crux: runCrux, rum: runRum, paid: runPaid, metaads: runMetaAds, uptime: runUptime, ga4dims: runGa4Dims, crawllog: runCrawlLog };
 const which = process.argv[2] || 'all';
-const GROUPS = { all: ['ga4', 'gsc', 'psi', 'crux', 'rum', 'paid', 'uptime'], live: ['ga4', 'gsc', 'rum', 'paid', 'uptime'], deep: ['psi', 'crux'] };
+const GROUPS = { all: ['ga4', 'gsc', 'psi', 'crux', 'rum', 'paid', 'uptime'], live: ['ga4', 'gsc', 'rum', 'paid', 'uptime'], deep: ['psi', 'crux', 'ga4dims', 'metaads'] };
 const list = GROUPS[which] || which.split(',').map((s) => s.trim()).filter(Boolean);
 if (!list.every((j) => JOBS[j])) { console.log('Unknown job. Use: ' + Object.keys(JOBS).join(' | ') + ' | all'); process.exit(2); }
 
