@@ -45,3 +45,17 @@ United States and Canada = USA, European countries = Europe, Latin America = LAT
   * `npm run ingest -- ga4dims` fills `ga4_dim_daily` (device, geography, landing page, hour, touch; last `GA4_DIM_DAYS` = 400 days; about a minute).
   * `npm run ingest -- metaads` fills `paid_ad_rows` (Meta ads per day; last `META_AD_DAYS` = 120 days).
 * The Lead Desk tabs need `LEADDESK_KEY` (and `ERP_URL`, `ERP_KEY`, `ERP_SECRET` for ERPNext), exactly as the Medium table already does.
+
+## Importing an ad report by hand (when a feed is behind)
+
+If the Google Ads sheet script or an ad API is not up to date, export a daily campaign report from the platform and load it:
+
+```
+node --env-file=.env src/jobs/paidimport.js <file.csv> google --dry    # check first: nothing is written
+node --env-file=.env src/jobs/paidimport.js <file.csv> google          # then load it
+```
+
+* Google Ads: a campaign report segmented by **Day**, with the columns Day, Account, Campaign, Campaign ID, Campaign type, Currency code, Impressions, Clicks, Cost, Conversions. Download as .csv.
+* Meta: Ads Reporting, breakdown **Day**, level Campaign, export CSV. Use `meta` as the platform.
+* Rows are matched on date + platform + account + campaign id, so loading the same file twice, or overlapping files, updates instead of duplicating. Account labels and campaign ids already stored are reused.
+* The database is shared, so a load from any computer reaches the dashboard on Render. The scheduled feeds keep working next to it.
