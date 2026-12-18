@@ -1,6 +1,7 @@
 // Lighthouse via the PageSpeed Insights API. Every run is stored (history), 4 requests at a time.
 import { cfg, log } from '../config.js';
 import { needKey, sleep } from './google.js';
+import { saveAudits } from '../cwvaudit.js';
 
 // Pages to test: the registry, plus a rotating batch of other pages that get visits (>= PSI_MIN_SESSIONS in the latest GA4 28-day window).
 // The batch (PSI_MAX_EXTRA pages per run) takes pages never tested first (busiest first), then the oldest-tested, so every run moves on.
@@ -37,6 +38,7 @@ export async function runPsi(db) {
         if (!r.ok || d.error) throw new Error(d.error?.message || r.status);
         const c = d.lighthouseResult.categories, au = d.lighthouseResult.audits;
         await db.collection('lighthouse_runs').insertOne({ siteId, path, strategy, runAt: new Date(), performance: Math.round(c.performance.score * 100), seo: Math.round(c.seo.score * 100), lcpMs: au['largest-contentful-paint']?.numericValue ?? null, cls: au['cumulative-layout-shift']?.numericValue ?? null, tbtMs: au['total-blocking-time']?.numericValue ?? null });
+        await saveAudits(db, path, strategy, d.lighthouseResult);   // the failing audits behind the score, latest run only (Core Web Vitals > page issues)
         ok++; return;
       } catch (e) { lastErr = String(e.message || e); if (a) fail++; else await sleep(2000); }
     }

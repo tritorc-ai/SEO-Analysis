@@ -10,6 +10,7 @@ import { reportDaily } from './reports.js';
 import { gzipSync } from 'node:zlib';
 import { inspectIssue, githubConfigured } from './github.js';
 import { handleFixes } from './fixes/api.js';
+import { getAudits, testPage } from './cwvaudit.js';
 
 let cache = null, cacheAt = 0, building = null, ckIndexed = false;
 async function state() {
@@ -78,6 +79,17 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(feed));
     }
     // Website code behind an SEO issue / checklist parameter: /api/code?url=/about-us&type=Missing%20H1  (read-only, from the GitHub repo in GITHUB_REPO)
+    // Core Web Vitals issues per page: GET /api/cwv/audits (summary of every page) or ?path=/x (that page's issues, mobile + desktop);
+    // POST /api/cwv/test?path=/x runs PageSpeed Insights for that page now and stores the result
+    if (url.pathname === '/api/cwv/audits' || url.pathname === '/api/cwv/test') {
+      const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+      const p = url.searchParams.get('path') || '';
+      try {
+        if (req.method === 'GET' && url.pathname === '/api/cwv/audits') return send(200, await getAudits(await getDb(), p || null));
+        if (req.method === 'POST' && url.pathname === '/api/cwv/test') return send(200, { runs: await testPage(await getDb(), p) });
+        return send(405, { error: 'method not allowed' });
+      } catch (e) { log('cwv error:', e.message); return send(e.status || 500, { error: e.message }); }
+    }
     if (req.method === 'GET' && url.pathname === '/api/code') {
       const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=60' }); res.end(JSON.stringify(o)); };
       if (!githubConfigured()) return send(503, { error: 'GITHUB_TOKEN is not set on the backend. See backend/SETUP_GITHUB.md.', setup: true });
