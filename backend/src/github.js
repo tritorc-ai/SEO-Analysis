@@ -193,7 +193,9 @@ export async function inspectIssue(rawUrl, rawType, site = false) {
     if (!out.files.some((f) => f.matches && f.matches.length)) out.miss = missText(sr.look);
     return out;
   }
-  const page = matchRoute(paths, path);
+  let page = matchRoute(paths, path);
+  // speed issues are mostly shared code (layouts, tags, styles): when this URL has no page file of its own (regional / ad landing pages), look at the home page and the layouts around it
+  if (!page && /^Speed \(/.test(type)) { page = matchRoute(paths, "/"); if (page) out.notes.push(`No page file in the repo matches ${path}, so this shows the code every page shares: the home page and its layouts. Speed fixes there apply to this page too.`); }
   if (!page) { out.notes.push(`No page file in the repo matches ${path}. The page may be served by the CMS, a redirect, or a different app. Use the repository search link.`); return out; }
   out.matched = page;
   if (/\[[^\]]+\]/.test(page)) out.notes.push(`This URL is served by the dynamic route "${page}". The same template renders many pages, and each page's own text/data comes from data files or the CMS.`);
