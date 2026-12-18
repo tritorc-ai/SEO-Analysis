@@ -15,14 +15,14 @@ const SUM = ['spends', 'impr', 'clicks', 'reach', 'lpv', 'conv', 'traffic', 'ses
 // What one lead adds to each column. Definitions (also shown on the Funnel tab):
 //  spam = Junk disposition or a rejection reason mentioning spam / junk / invalid / fake; dup = rejection reason "duplicate"
 //  rejected = rejected, junk or unqualified for any other reason; valid = none of those
-//  mql = valid lead handed over to a salesperson (or already past that point); sql = valid lead the sales team has worked
+//  mql = valid lead graded A, B or C in the Lead Desk (not D, not ungraded), or already worked by sales; sql = valid lead the sales team has worked
 //  (contact established, quoted, won or lost, or an RFQ source); rfq = valid and the customer asked for a quotation (RFQ / quote-form source) or a quote was sent
 function leadCols(x) {
   const l = x.l, d = x.d, why = txt(l['Rejected Reason']);
   const spam = /junk/i.test(d) || /spam|junk|invalid|fake/i.test(why), dup = !spam && /duplicate/i.test(why), rej = !spam && !dup && isRej(l);
   const valid = !spam && !dup && !rej, contact = /contact established/i.test(d), lost = isLost(l);
   const rfqSrc = /rfq|get a quote|quote form/i.test(s(l.Source));
-  const sql = valid && (contact || x.quote || x.sale || lost || rfqSrc), mql = valid && (!!s(l.Salesperson) || sql), rfq = valid && (x.quote || x.sale || rfqSrc);
+  const sql = valid && (contact || x.quote || x.sale || lost || rfqSrc), mql = valid && (/^[abc]$/i.test(s(l['ABC Lead Qualification'])) || sql), rfq = valid && (x.quote || x.sale || rfqSrc);
   return { leads: 1, spam: +spam, dup: +dup, rejected: +rej, valid: +valid, pending: !d || /feedback pending/i.test(d) ? 1 : 0, contact: +contact, mql: +mql, sql: +sql, rfq: +rfq, quotes: +x.quote, qval: x.quote_value, lost: +lost, sales: +x.sale, sval: x.sales_value };
 }
 

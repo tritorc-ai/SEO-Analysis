@@ -30,7 +30,7 @@ leads by device, and per-ad data for Google Ads and LinkedIn.
 
 * **Spam** = Junk disposition, or a rejection reason mentioning spam / junk / invalid / fake. **Duplicate** = rejection reason "duplicate".
 * **Rejected** = rejected, junk or unqualified for any other reason. **Valid** = none of those.
-* **MQL** = valid lead handed to a salesperson (or already past that point). **SQL** = valid lead the sales team has worked: contact established, quoted, won or lost, or an RFQ source.
+* **MQL** = valid lead graded A, B or C in the Lead Desk ("ABC Lead Qualification", not D, not ungraded), or already worked by sales. **SQL** = valid lead the sales team has worked: contact established, quoted, won or lost, or an RFQ source.
 * **RFQ** = valid lead where the customer asked for a quotation (source contains RFQ / "Get a Quote" / quote form) or a quote was sent.
 * Quotes and sales use the same rules as the Medium table (ERPNext quotations and sales orders first, the Lead Desk values otherwise).
 
