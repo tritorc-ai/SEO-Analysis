@@ -205,6 +205,7 @@ body[data-theme="dark"] .pill.P,body[data-theme="dark"] .pill.Critical,body[data
 .cwi.none{background:transparent;color:var(--muted);border:1px dashed var(--border);font-weight:500}.cwi.none:hover{color:var(--accent);border-color:var(--accent)}
 body[data-theme="dark"] .cwi.bad{color:#FDA4AF}body[data-theme="dark"] .cwi.fix{color:#FDBA74}body[data-theme="dark"] .cwi.ok{color:#6EE7B7}
 .cwins{border:1px solid var(--accent);border-radius:10px;background:var(--accent-soft);padding:0}.cwins>summary{cursor:pointer;font-weight:700;color:var(--accent);padding:9px 12px;list-style:none;display:flex;align-items:center;gap:8px}
+.cmwhy>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px}.cmwhy>summary::-webkit-details-marker{display:none}.cmwhy>summary::before{content:"▸";transition:transform .15s}.cmwhy[open]>summary::before{transform:rotate(90deg)}
 .cwins>summary::-webkit-details-marker{display:none}.cwins>summary::before{content:"▸";transition:transform .15s}.cwins[open]>summary::before{transform:rotate(90deg)}
 .cwins>summary .cnt{background:var(--accent);color:#fff;border-radius:999px;font-size:11px;padding:1px 8px}.cwins>div{padding:2px 14px 12px;color:var(--text)}
 /* tables */
@@ -940,7 +941,7 @@ function cmWhy(d){const fs=d.files||[],o=[];
  else o.push(...[d.hint].concat(d.notes||[]).filter(Boolean).join(' ').split(/(?<=\.)\s+(?=[A-Z])/).map(x=>escH(x.trim())));
  return o}
 function cmBody(){const{i,d}=CM,fs=d.files||[],f=fs[CM.tab];
- return '<div class="cmi">'+(d.noCode?(i.evidence?'<div class="sub">'+(CM.ck?'Dashboard check: ':'Crawler saw: ')+escH(i.evidence)+'</div>':''):'<div class="note" style="margin:0"><b>Why these files</b><ul style="margin:6px 0 0;padding-left:20px;display:grid;gap:4px">'+cmWhy(d).map(x=>'<li>'+x+'</li>').join('')+'</ul></div>')+'</div>'
+ return '<div class="cmi">'+(d.noCode?(i.evidence?'<div class="sub">'+(CM.ck?'Dashboard check: ':'Crawler saw: ')+escH(i.evidence)+'</div>':''):'<details class="note cmwhy" style="margin:0"'+(CWA.whyOpen?' open':'')+' ontoggle="CWA.whyOpen=this.open"><summary><b>Why these files</b> <span class="sub">'+cmWhy(d).length+' notes &middot; click to read</span></summary><ul style="margin:8px 0 0;padding-left:20px;display:grid;gap:4px">'+cmWhy(d).map(x=>'<li>'+x+'</li>').join('')+'</ul></details>')+'</div>'
  +(f?'<div class="cmt">'+fs.map((x,k)=>'<button class="'+(k==CM.tab?'on':'')+'" onclick="CM.tab='+k+';cmDraw()" title="'+escH(x.path)+'">'+escH(x.path.split('/').pop())+(x.matches.length?' <span class="cn">'+x.matches.length+'</span>':'')+'</button>').join('')+'</div>'
  +'<div class="cmp"><code>'+escH(f.path)+'</code><a target="_blank" rel="noopener noreferrer" href="'+escH(safeGh(f.url+(f.matches[0]?'#L'+f.matches[0]:'')))+'">Open on GitHub &#8599;</a></div>'
  +(f.tooLarge?'<div class="note">This file is too large to show here. Open it on GitHub.</div>':(f.matches.length?'<div class="cmleg"><span><b style="background:rgba(255,196,0,.55)"></b>Lines about '+escH(d.look||'this issue')+'</span>'+((f.bad||[]).length?'<span><b style="background:rgba(220,38,38,.45)"></b>Looks like the problem</span>':'')+'</div>':'')+'<div class="cmcode">'+cmCode(f)+'</div>')
