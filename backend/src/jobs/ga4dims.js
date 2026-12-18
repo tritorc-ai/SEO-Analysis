@@ -33,10 +33,10 @@ async function rows(url, body) {
   return out;
 }
 
-export async function runGa4Dims(db) {
+export async function runGa4Dims(db, days = DAYS) {
   if (!cfg.ga4Property) throw new Error('GA4_PROPERTY_ID is not set in .env');
   const url = `https://analyticsdata.googleapis.com/v1beta/properties/${cfg.ga4Property}:runReport`;
-  const siteId = cfg.siteId, dr = [{ startDate: `${DAYS}daysAgo`, endDate: 'yesterday' }];
+  const siteId = cfg.siteId, dr = [{ startDate: `${days}daysAgo`, endDate: 'yesterday' }];
   const metrics = m(['sessions', 'engagedSessions', 'userEngagementDuration', 'keyEvents']);
   // kind -> [dimensions after "date", how one GA4 row becomes the stored key, optional cap per day]
   const KINDS = {
@@ -67,6 +67,6 @@ export async function runGa4Dims(db) {
     } catch (e) { log(`ga4dims: "${kind}" skipped: ${e.message}`); }
   }
   await db.collection('ga4_dim_daily').createIndex({ siteId: 1, kind: 1, date: 1 }, { unique: true }).catch(() => {});
-  await db.collection('ga4_dim_daily').deleteMany({ siteId, date: { $lt: dayDate(ymd(addDays(new Date(), -(DAYS + 5)))) } });
-  return `${docs} day-breakdowns over ${DAYS} days`;
+  if (days >= DAYS) await db.collection('ga4_dim_daily').deleteMany({ siteId, date: { $lt: dayDate(ymd(addDays(new Date(), -(DAYS + 5)))) } });
+  return `${docs} day-breakdowns over ${days} days`;
 }

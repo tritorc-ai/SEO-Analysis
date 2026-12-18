@@ -25,9 +25,9 @@ async function runCrawlLog(db) {
   return 'crawler run logged';
 }
 
-const JOBS = { init: runInit, ga4: runGa4, gsc: runGsc, psi: runPsi, crux: runCrux, rum: runRum, paid: runPaid, metaads: runMetaAds, uptime: runUptime, ga4dims: runGa4Dims, crawllog: runCrawlLog };
+const JOBS = { init: runInit, ga4: runGa4, gsc: runGsc, psi: runPsi, crux: runCrux, rum: runRum, paid: runPaid, metaads: runMetaAds, uptime: runUptime, ga4dimsrecent: (db) => runGa4Dims(db, 5), ga4dims: runGa4Dims, crawllog: runCrawlLog };
 const which = process.argv[2] || 'all';
-const GROUPS = { all: ['ga4', 'gsc', 'psi', 'crux', 'rum', 'paid', 'uptime'], live: ['ga4', 'gsc', 'rum', 'paid', 'uptime'], deep: ['psi', 'crux', 'ga4dims', 'metaads'] };
+const GROUPS = { all: ['ga4', 'gsc', 'psi', 'crux', 'rum', 'paid', 'uptime'], live: ['ga4', 'gsc', 'rum', 'paid', 'ga4dimsrecent', 'uptime'], deep: ['psi', 'crux', 'ga4dims', 'metaads'] };
 const list = GROUPS[which] || which.split(',').map((s) => s.trim()).filter(Boolean);
 if (!list.every((j) => JOBS[j])) { console.log('Unknown job. Use: ' + Object.keys(JOBS).join(' | ') + ' | all'); process.exit(2); }
 
