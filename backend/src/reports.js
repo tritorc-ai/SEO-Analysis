@@ -107,11 +107,17 @@ export async function reportDaily(db, report, from, to) {
     src.paid = camp.rows.length;
     for (const r of camp.rows) T.add(r.date, { type: 'Paid', team: r.team, platform: r.platformLabel, campaign: r.campaign, objective: blank(r.type, '—') }, { impr: n(r.impressions), clicks: n(r.clicks), reach: n(r.reach), lpv: n(r.landing_page_views), conv: n(r.conversions), spends: r.inr });
     for (const x of facts) {
-      const id = s(x.l['Ad Campaign ID']); if (!id) continue;
+      const id = s(x.l['Ad Campaign ID']);
+      if (!id) {   // almost no lead carries a campaign id: keep paid leads visible at platform + team level instead of dropping them
+        if (x.type !== 'Paid') continue;
+        const md = s(x.medium), pf = /google/i.test(md) ? 'Google Ads' : /meta|facebook|instagram/i.test(md) ? 'Meta Ads' : /linkedin/i.test(md) ? 'LinkedIn Ads' : null;
+        T.add(x.date, { type: 'Paid', team: x.team, platform: pf || '(platform not recorded)', campaign: pf ? '(not tagged to a campaign)' : '(not tagged) · ' + (md || 'no medium'), objective: '—' }, pick(leadCols(x), ['leads', 'rejected', 'contact', 'quotes', 'qval', 'sales', 'sval']));
+        continue;
+      }
       const cp = camp.find(id), dims = cp ? { type: 'Paid', team: cp.team, platform: cp.platform, campaign: cp.campaign, objective: blank(cp.objective, '—') } : { type: x.type, team: x.team, platform: '(campaign not in the ad data)', campaign: id, objective: '—' };
       T.add(x.date, dims, pick(leadCols(x), ['leads', 'rejected', 'contact', 'quotes', 'qval', 'sales', 'sval']));
     }
-    notes.push('Leads are matched to campaigns through the "Ad Campaign ID" field in the Lead Desk. Leads with no campaign ID appear only in the Medium tab.');
+    notes.push('Leads are matched to campaigns through the "Ad Campaign ID" field in the Lead Desk, which is almost never filled in. Paid leads without it are shown per platform and team as "(not tagged to a campaign)", using the lead\'s medium; paid leads whose medium names no ad platform are under "(platform not recorded)". Filling in Ad Campaign ID (or capturing the UTM campaign on the forms) would split these by campaign.');
     if (camp.fxMissing.length) notes.push('No exchange rate for ' + camp.fxMissing.join(', ') + ': that spend is left out');
   } else if (report === 'funnel' || report === 'roi') {
     const cols = report === 'funnel' ? ['leads', 'dup', 'spam', 'rejected', 'valid', 'pending', 'contact', 'mql', 'sql', 'rfq', 'quotes', 'qval', 'lost', 'sales', 'sval'] : ['leads', 'valid', 'rfq', 'quotes', 'qval', 'sales', 'sval'];
