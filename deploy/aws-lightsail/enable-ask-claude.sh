@@ -3,7 +3,7 @@
 #   sudo bash /opt/tritorc/deploy/aws-lightsail/enable-ask-claude.sh
 # It does not pull, reset or touch git: bring the code in first (docs/ASK_CLAUDE.md, Deployment), so local edits such as the sign-in code files in auth/ are never in its way.
 # It (1) makes a private shared secret and stores it in /etc/tritorc/api.env, (2) adds the `location /api/ask` block to the SEO nginx site
-# so the API learns who is signed in, (3) reloads nginx and restarts the API. It does NOT contain or ask for the Anthropic key:
+# (its secret goes in /etc/nginx/snippets/tritorc-ask-proxy.conf, mode 640 root:www-data, not in the site file) so the API learns who is signed in, (3) reloads nginx and restarts the API. It does NOT contain or ask for the Anthropic key:
 # an administrator pastes that into the dashboard (Connections, Ask Claude), or you add ANTHROPIC_API_KEY to api.env yourself.
 set -euo pipefail
 API_ENV=/etc/tritorc/api.env
@@ -25,5 +25,5 @@ nginx -t && systemctl reload nginx
 systemctl restart tritorc-api
 sleep 3
 systemctl is-active tritorc-api
-echo -n "Ask Claude status (no sign-in, so shared view): "; curl -s localhost:8790/api/ask/status; echo
+echo -n "Ask Claude status (no sign-in, so shared view): "; curl -s localhost:8790/api/ask/status || true; echo
 echo "Done. Sign in to the dashboard as an administrator, open Connections, and add the Anthropic API key under Ask Claude."

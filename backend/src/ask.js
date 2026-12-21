@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 export const MODELS = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'];
 const DEF = { enabled: true, model: 'claude-sonnet-5-5', dailyLimit: 60, maxTokens: 1800 };
-const MAX_ROUNDS = 8, MAX_INFLIGHT = 6, DEADLINE_MS = 150_000, RESULT_CHARS = 14_000;
+const MAX_ROUNDS = 8, MAX_INFLIGHT = 6, RESULT_CHARS = 14_000;   // a question gets DEADLINE_MS (default 150 s) in total, models and tools included; nginx cuts at 180 s
 const AUDIT_WEIGHTS = { crawl: 25, meta: 20, content: 15, links: 15, schema: 15, other: 10 }, AUDIT_THRESHOLD = 80; // the dashboard's defaults (Settings can change them in a browser only)
 
 /* ---------- small helpers ---------- */
@@ -74,7 +74,7 @@ export function dashboardDefs(file = DASHBOARD_HTML) {
 export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport, dashboardHtml, dataDir, env = process.env, now = () => new Date() }) {
   const dir = dataDir || env.ASK_DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.ask-data');
   const F = { settings: path.join(dir, 'settings.json'), secrets: path.join(dir, 'secrets.json'), usage: path.join(dir, 'usage.json'), log: path.join(dir, 'ask-log.jsonl') };
-  const TZ = env.ASK_TIMEZONE || 'Asia/Kolkata';
+  const TZ = env.ASK_TIMEZONE || 'Asia/Kolkata', DEADLINE_MS = Math.max(1000, Number(env.ASK_DEADLINE_MS) || 150_000);
   const today = () => now().toLocaleDateString('en-CA', { timeZone: TZ }); // YYYY-MM-DD in the office's time zone
   const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const writeJson = (f, o) => { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); const t = f + '.tmp'; fs.writeFileSync(t, JSON.stringify(o), { mode: 0o600 }); fs.renameSync(t, f); };
@@ -103,7 +103,10 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
 
   // ---- usage counter (per person per day) and the log
   const usedToday = (u) => (usage.date === today() ? usage.users[u.id] || 0 : 0);
-  function bump(u) { if (usage.date !== today()) usage = { date: today(), users: {} }; usage.users[u.id] = (usage.users[u.id] || 0) + 1; try { writeJson(F.usage, usage); } catch { /* counting must not stop an answer */ } }
+  const saveUsage = () => { try { writeJson(F.usage, usage); } catch { /* counting must not stop an answer */ } };
+  // a question takes its slot before it starts (so parallel questions cannot overshoot the limit) and gives it back if it fails
+  function reserve(u) { if (usage.date !== today()) usage = { date: today(), users: {} }; usage.users[u.id] = (usage.users[u.id] || 0) + 1; saveUsage(); return usage.date; }
+  function refund(u, date) { if (usage.date !== date || !usage.users[u.id]) return; usage.users[u.id]--; saveUsage(); }
   function log(e) {
     try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); if (fs.existsSync(F.log) && fs.statSync(F.log).size > 5e6) fs.renameSync(F.log, F.log + '.old'); fs.appendFileSync(F.log, JSON.stringify(Object.assign({ at: now().toISOString() }, e)) + '\n', { mode: 0o600 }); } catch { /* logging must never stop an answer */ }
   }
@@ -118,20 +121,26 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
     if (status >= 500) return err(502, 'Anthropic is busy or having a problem (' + status + '). Please try again shortly.');
     return err(502, 'Claude returned an error: ' + (m || 'status ' + status));
   }
-  function callOnce(body) {
+  function callOnce(body, ms = 120_000) {
     return new Promise((ok, no) => {
       const base = new URL(env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com'), lib = base.protocol === 'http:' ? http : https, data = Buffer.from(JSON.stringify(body));
-      const req = lib.request({ hostname: base.hostname, port: base.port || (base.protocol === 'http:' ? 80 : 443), path: '/v1/messages', method: 'POST', timeout: 120000,
+      const req = lib.request({ hostname: base.hostname, port: base.port || (base.protocol === 'http:' ? 80 : 443), path: '/v1/messages', method: 'POST',
         headers: { 'content-type': 'application/json', 'content-length': data.length, 'x-api-key': apiKey(), 'anthropic-version': '2023-06-01' } }, (res) => {
         const ch = []; res.on('data', (c) => ch.push(c));
         res.on('end', () => { let j = null; try { j = JSON.parse(Buffer.concat(ch).toString()); } catch { /* not JSON */ } if (res.statusCode >= 200 && res.statusCode < 300 && j) ok(j); else no(upstreamError(res.statusCode, j, body.model)); });
       });
-      req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })));
-      req.on('error', (e) => no(e.status ? e : err(502, 'Could not reach Anthropic (api.anthropic.com). The server that runs the dashboard needs internet access. (' + scrub(e.code || e.message) + ')')));
+      const timer = setTimeout(() => req.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })), Math.max(1, ms));   // total time for this call, not just idle time
+      req.on('close', () => clearTimeout(timer));
+      req.on('error', (e) => no(e.status ? e : Object.assign(err(502, 'Could not reach Anthropic (api.anthropic.com). The server that runs the dashboard needs internet access. (' + scrub(e.code || e.message) + ')'), { timedOut: e.code === 'ETIMEDOUT' })));
       req.end(data);
     });
   }
-  async function callApi(body) { try { return await callOnce(body); } catch (e) { if (e.status === 502 && /busy or having/.test(e.message)) { await new Promise((r) => setTimeout(r, 1500)); return callOnce(body); } throw e; } }
+  // deadline = the time (ms since 1970) by which the whole question must be done; the retry only happens if enough time is left
+  async function callApi(body, deadline = Date.now() + 120_000) {
+    const left = () => deadline - Date.now();
+    try { return await callOnce(body, Math.min(120_000, left())); }
+    catch (e) { if (e.status === 502 && /busy or having/.test(e.message) && left() > 1500 + Math.min(5000, DEADLINE_MS / 5)) { await new Promise((r) => setTimeout(r, 1500)); return callOnce(body, Math.min(120_000, left())); } throw e; }
+  }
 
   /* ---------- the data the tools read (same shapes the dashboard uses; see backend/src/state.js) ---------- */
   const DEVICES = { mobile: 'm', desktop: 'd' };
@@ -320,7 +329,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
   const defs = () => dashboardDefs(dashboardHtml || DASHBOARD_HTML);
   const lim = (a, dflt, max) => Math.min(max, Math.max(1, Math.round(+a.limit) || dflt));
   const grp = (p, a) => (!a.group || String(p.group).toLowerCase() === String(a.group).toLowerCase()) && has(p.url, a.path_contains);
-  const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(err(504, what + ' took too long. Try a shorter date range.')), ms))]);
+  const withTimeout = (p, ms, what) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(err(504, what + ' took too long. Try a shorter date range.')), ms); t.unref(); })]).finally(() => clearTimeout(t)); };
   const scoreOf = (x) => (x == null ? null : rnd(x * 100, 1));
   const aiLabel = (k, key) => ((defs().aisig[k] || []).find((z) => z.key === key) || {}).label || key;
   const aiGaps = (p, k) => (p.ai && p.ai[k] ? Object.keys(p.ai[k]).filter((z) => p.ai[k][z] === false).map((z) => aiLabel(k, z)) : []);
@@ -507,7 +516,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
   }
   function systemPrompt(u, hint) {
     return `You are the assistant inside the TRITORC website SEO dashboard. TRITORC makes industrial bolting, torque and tensioning equipment; the website is tritorc.com. You answer questions about the website's SEO and performance: search (Google Search Console), traffic and conversions (GA4), page audits and the issue log, Core Web Vitals and per-page speed issues, AEO and GEO (AI answer readiness) scores, the SEO checklist, Microsoft Clarity visitor behaviour, backlinks, uptime and SSL, paid advertising, and the Medium-wise and ROI reports (leads, quotations and sales from the Lead Desk CRM and ERPNext against ad spend).
-Today is ${today()}.${u.name ? ' The person asking is ' + u.name + '.' : ''}
+Today is ${today()}.${u.name ? ' The person asking is ' + maskText(u.name) + '.' : ''}
 Rules:
 - Use the tools to get facts. Quote numbers exactly as the tools return them (you may round for readability, and say "about"). Never invent numbers, pages, queries or dates. If the tools do not give enough to answer, say what is missing.
 - If the data is missing, empty or old, say so plainly. Check dates: the tools report the period used, the last day with data and when each refresh last ran (site_status). Do not present old data as current.
@@ -529,16 +538,20 @@ Rules:
   }
 
   async function ask(u, body) {
-    checkAllowed(u); const t0 = Date.now();
-    const msgs = (Array.isArray(body.messages) ? body.messages : []).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim()).slice(-14).map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
+    const t0 = Date.now(), deadline = t0 + DEADLINE_MS, minLeft = Math.min(3000, DEADLINE_MS / 5);
+    // e-mail addresses and phone numbers are masked in everything typed by people or kept from earlier answers, before anything is sent
+    const msgs = (Array.isArray(body.messages) ? body.messages : []).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim()).slice(-14).map((m) => ({ role: m.role, content: maskText(m.content.slice(0, 4000)).slice(0, 4000) }));
     if (!msgs.length || msgs[msgs.length - 1].role !== 'user') throw err(400, 'Type a question first');
-    const question = trunc(maskText(msgs[msgs.length - 1].content), 300), sys = systemPrompt(u, contextHint(body.context)), convo = msgs.slice(), tools = [];
-    let inTok = 0, outTok = 0, answer = '', done = false; inflight++;
+    checkAllowed(u);
+    const question = trunc(msgs[msgs.length - 1].content, 300), sys = systemPrompt(u, contextHint(body.context)), convo = msgs.slice(), tools = [];
+    let inTok = 0, outTok = 0, answer = '', done = false, ok = false;
+    const slot = reserve(u); inflight++;   // no await between the limit check and taking the slot
     try {
       let S; try { S = await getState(); } catch (e) { console.error(new Date().toISOString(), 'ask: could not load the dashboard data:', scrub(e.message)); throw err(503, 'The dashboard data could not be loaded just now (the database is not reachable). Please try again shortly.'); }
       for (let i = 0; i < MAX_ROUNDS && !done; i++) {
-        if (Date.now() - t0 > DEADLINE_MS) break;
-        const r = await callApi({ model: settings.model, max_tokens: settings.maxTokens, system: sys, tools: TOOLS, messages: convo });
+        if (deadline - Date.now() < minLeft) break;
+        let r; try { r = await callApi({ model: settings.model, max_tokens: settings.maxTokens, system: sys, tools: TOOLS, messages: convo }, deadline); }
+        catch (e) { if (e.timedOut && i > 0) break; throw e; }   // out of time after some work: say so instead of failing
         inTok += (r.usage && r.usage.input_tokens) || 0; outTok += (r.usage && r.usage.output_tokens) || 0; convo.push({ role: 'assistant', content: r.content });
         const uses = (r.content || []).filter((b) => b.type === 'tool_use');
         if (r.stop_reason !== 'tool_use' || !uses.length) {
@@ -548,16 +561,16 @@ Rules:
         }
         const results = [];
         for (const t of uses) {
-          let out; try { out = maskDeep(await runTool(t.name, t.input && typeof t.input === 'object' ? t.input : {}, S)); } catch (e) { out = { error: 'The tool failed: ' + scrub(e.message) }; }
+          let out; try { out = maskDeep(await withTimeout(Promise.resolve().then(() => runTool(t.name, t.input && typeof t.input === 'object' ? t.input : {}, S)), Math.max(1000, Math.min(70_000, deadline - Date.now() - 2 * minLeft)), 'The tool')); } catch (e) { out = { error: 'The tool failed: ' + scrub(e.message) }; }
           tools.push(TOOL_LABEL[t.name] || t.name); results.push({ type: 'tool_result', tool_use_id: t.id, content: fit(out) });
         }
         convo.push({ role: 'user', content: results });
       }
       if (!done) answer = 'I looked at a lot of data but could not finish within the step or time limit. Please ask a narrower question.';
-      bump(u); log({ user: u.id, role: u.role, kind: 'ask', q: question, tools: [...new Set(tools)], in: inTok, out: outTok, ms: Date.now() - t0, ok: true });
+      ok = true; log({ user: u.id, role: u.role, kind: 'ask', q: question, tools: [...new Set(tools)], in: inTok, out: outTok, ms: Date.now() - t0, ok: true });
       return { answer, tools: [...new Set(tools)], used: usedToday(u), limit: settings.dailyLimit };
     } catch (e) { log({ user: u.id, role: u.role, kind: 'ask', q: question, ms: Date.now() - t0, ok: false, error: scrub(e.message) }); throw e; }
-    finally { inflight--; }
+    finally { inflight--; if (!ok) refund(u, slot); }
   }
 
   /* ---------- HTTP routes (called from server.js for /api/ask*) ---------- */
@@ -602,7 +615,7 @@ Rules:
         catch (e) { log({ user: u.id, role: u.role, kind: 'test', ms: Date.now() - t0, ok: false, error: scrub(e.message) }); throw e; }
       }
       if (p === '/api/ask/log' && m === 'GET') {
-        needAdmin(u); let rows = []; try { rows = fs.readFileSync(F.log, 'utf8').trim().split('\n').filter(Boolean).slice(-200).map((x) => JSON.parse(x)).reverse(); } catch { rows = []; }
+        needAdmin(u); let rows = []; try { rows = fs.readFileSync(F.log, 'utf8').trim().split('\n').filter(Boolean).slice(-200).map((x) => { try { return JSON.parse(x); } catch { return null; } }).filter(Boolean).reverse(); } catch { rows = []; }
         return send(res, 200, { rows, today: usage.date === today() ? usage.users : {} }), true;
       }
       throw err(404, 'Not found');

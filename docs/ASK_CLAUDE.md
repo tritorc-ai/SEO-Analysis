@@ -46,7 +46,8 @@ The same screen lists the last questions asked (who, what, tools used, tokens, r
 
 nginx asks the sign-in service (`auth/`) who the person is. For `/api/ask` only, nginx then passes the login, name and role to the API in `X-Tritorc-User`, `X-Tritorc-Name` and `X-Tritorc-Role`, together with `X-Tritorc-Proxy`, a long random secret (`ASK_PROXY_SECRET`) that proves the headers came from nginx and not from someone typing them. The API ignores the identity headers unless the secret matches.
 
-- **Anyone signed in** (admin, editor or viewer with access to the SEO dashboard) can ask questions. Each person has their own daily counter, keyed by sign-in login.
+- **Anyone signed in** (admin, editor or viewer with access to the SEO dashboard) can ask questions. Each person has their own daily counter, keyed by sign-in login. A question takes its slot when it starts and gives it back if it fails, so several questions sent at once cannot go over the limit.
+- **Time limit:** one question gets 150 seconds in total (model calls and tools together; each call is cut off at the remaining time, and a retry only happens if enough time is left), so it always ends before nginx's 180 s cut-off. If time runs out after some work, Claude says so instead of failing.
 - **Administrators only** can save or remove the key, change the model, the limit or the on/off switch, test the connection and read the question log. This is enforced in the API (`PUT /api/ask/settings`, `POST /api/ask/test`, `GET /api/ask/log` answer 403 to anyone else); hiding the screen in the page is only a convenience.
 - **Without a valid identity** (the secret is not set, or the request did not come through nginx) nobody counts as an administrator, and all questions share one counter (`(shared)`). The key can then only come from `ANTHROPIC_API_KEY`.
 - Settings changes from the browser must come from the dashboard page itself (the `Origin` header has to match), on top of the sign-in cookie being `SameSite=Lax`.
@@ -55,7 +56,7 @@ nginx asks the sign-in service (`auth/`) who the person is. For `/api/ask` only,
 
 - The question, up to the last 14 chat messages (4,000 characters each), a system prompt with today's date and the person's name, and the names of the dashboard page and the page path being looked at.
 - Tool results: page paths and titles, search queries, traffic, search, behaviour and ad numbers, issue evidence and fixes, checklist ticks and notes, and the marketing totals of the medium-wise and ROI reports (lead, quotation and sales counts and rupee values per medium, campaign and so on: totals only, never lead names). Each result is size-limited. Anyone who can open the dashboard can already see these on the Medium-wise & ROI tab.
-- **E-mail addresses and phone numbers are masked** (`[email]`, `[phone]`) in everything sent, including questions in the log.
+- **E-mail addresses and phone numbers are masked** (`[email]`, `[phone]`) in everything sent: the questions people type, the earlier answers kept in the chat, the person's name in the prompt, every tool result, and the questions in the log. This is done on the server, so it does not depend on the page.
 - Not sent: the Anthropic key, Mongo credentials, ad-platform tokens, user accounts or passwords.
 - Check Anthropic's current terms for how API data is handled before switching it on.
 
@@ -76,7 +77,7 @@ Nothing in this folder is committed. The key is also scrubbed from any error tex
 
 The code is in the existing API process, so the service to restart is **`tritorc-api`**. There is no new service and no new port. Nothing in this change touches `auth/`.
 
-The server's working tree in `/opt/tritorc` can hold local changes of its own (for example the sign-in code files in `auth/`). Bring in the new commits without overwriting them: a fast-forward only, as the `tritorc` user that owns the folder, and never `git reset`, `git checkout .` or `git stash` there.
+The server's working tree in `/opt/tritorc` can hold local changes of its own (for example the sign-in code files in `auth/`). Bring in the new commits without overwriting them: a fast-forward only, run as the `tritorc` user that owns the folder (never as root, which would leave root-owned files behind), and never `git reset`, `git checkout .` or `git stash` there.
 
 ```
 cd /opt/tritorc
@@ -92,7 +93,7 @@ sudo bash /opt/tritorc/deploy/aws-lightsail/enable-ask-claude.sh
 
 1. checks that the new code is on disk and that the sign-in service is already set up in the nginx site,
 2. adds `ASK_PROXY_SECRET=<random>` to `/etc/tritorc/api.env` if it is not there,
-3. adds one `location /api/ask { ... }` block to the SEO nginx site (`deploy/aws-lightsail/patch-nginx-ask.py`; keeps a backup in `/root` and restores it if `nginx -t` fails). The existing `location /api/ {` is not changed. The new block also raises the read timeout to 180 s because a question can take a minute,
+3. adds one `location /api/ask { ... }` block to the SEO nginx site (`deploy/aws-lightsail/patch-nginx-ask.py`). The shared secret is **not** written into the site file: it goes into `/etc/nginx/snippets/tritorc-ask-proxy.conf` (mode 640, owner root, group `www-data`) and the block only has `include /etc/nginx/snippets/tritorc-ask-proxy.conf;`. Re-running refreshes that file. The site file is backed up in `/root`; if `nginx -t` fails the site file and the snippet are both put back. The existing `location /api/ {` is not changed. The new block also raises the read timeout to 180 s because a question can take a minute,
 4. reloads nginx and restarts `tritorc-api`.
 
 The dashboard page is served from the same folder, so the merge updates it. Then an administrator adds the key as above.

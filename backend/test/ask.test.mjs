@@ -173,7 +173,8 @@ function fakeAnthropic(script) {
   const seen = []; const srv = http.createServer((req, res) => {
     const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => {
       const body = JSON.parse(Buffer.concat(ch).toString()); seen.push({ headers: req.headers, body, url: req.url });
-      const out = script(body, seen.length); res.writeHead(out.status || 200, { 'content-type': 'application/json' }); res.end(JSON.stringify(out.json));
+      const out = script(body, seen.length); if (out.hang) return;   // hang: never answer
+      setTimeout(() => { res.writeHead(out.status || 200, { 'content-type': 'application/json' }); res.end(JSON.stringify(out.json)); }, out.delay || 0);
     });
   });
   return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok({ srv, seen, url: 'http://127.0.0.1:' + srv.address().port })));
@@ -276,4 +277,52 @@ test('a tool failure is reported to Claude, not to the browser as a crash', asyn
   const fa = await fakeAnthropic((b, n) => (n === 1 ? { json: { content: [{ type: 'tool_use', id: 'x', name: 'pages', input: 'not an object' }], stop_reason: 'tool_use', usage: {} } } : { json: { content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn', usage: {} } }));
   const t = await app({ fa, env: { ANTHROPIC_API_KEY: KEY } });
   try { assert.equal((await t.call('POST', '/api/ask', { messages: [{ role: 'user', content: 'hi' }] }, ADMIN)).json.answer, 'done'); } finally { t.close(); }
+});
+const OKJSON = { content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } };
+test('what people typed and earlier answers are masked before they go to Anthropic', async () => {
+  const t = await app({ env: { ANTHROPIC_API_KEY: KEY } });
+  try {
+    const r = await t.call('POST', '/api/ask', { messages: [{ role: 'user', content: 'Email me at boss@tritorc.com or call +91 98765 43210' }, { role: 'assistant', content: 'Sure, I will write to boss@tritorc.com and ring 022-4000-1234.' }, { role: 'user', content: 'and also sales@tritorc.com please' }] }, VIEWER);
+    assert.equal(r.status, 200); const sent = JSON.stringify(t.fa.seen[0].body.messages);
+    assert.ok(!/@tritorc\.com|98765|4000-1234/.test(sent), sent); assert.ok(sent.includes('[email]') && sent.includes('[phone]'));
+    assert.ok(!JSON.stringify(t.fa.seen[0].body.system).includes('@'), 'a login that looks like an e-mail is masked in the system prompt too');
+  } finally { t.close(); }
+});
+test('daily limit holds under parallel questions, and a failed question gives its slot back', async () => {
+  const fa = await fakeAnthropic(() => ({ delay: 300, json: OKJSON })), t = await app({ fa, env: { ANTHROPIC_API_KEY: KEY } });
+  try {
+    await t.call('PUT', '/api/ask/settings', { dailyLimit: 1 }, ADMIN); const q = { messages: [{ role: 'user', content: 'hi' }] };
+    const rs = await Promise.all([1, 2, 3, 4].map(() => t.call('POST', '/api/ask', q, VIEWER)));
+    assert.deepEqual(rs.map((x) => x.status).sort(), [200, 429, 429, 429]); assert.equal(fa.seen.length, 1, 'only one question reached Anthropic');
+    assert.equal((await t.call('GET', '/api/ask/status', null, VIEWER)).json.usedToday, 1);
+  } finally { t.close(); }
+  const bad = await fakeAnthropic((b, n) => (n === 1 ? { status: 401, json: {} } : { json: OKJSON })), t2 = await app({ fa: bad, env: { ANTHROPIC_API_KEY: KEY } });
+  try {
+    await t2.call('PUT', '/api/ask/settings', { dailyLimit: 1 }, ADMIN); const q = { messages: [{ role: 'user', content: 'hi' }] };
+    assert.equal((await t2.call('POST', '/api/ask', q, VIEWER)).status, 502); assert.equal((await t2.call('GET', '/api/ask/status', null, VIEWER)).json.usedToday, 0);
+    assert.equal((await t2.call('POST', '/api/ask', q, VIEWER)).status, 200, 'the slot was refunded'); assert.equal((await t2.call('POST', '/api/ask', { messages: [] }, VIEWER)).status, 400);
+    assert.equal((await t2.call('GET', '/api/ask/status', null, VIEWER)).json.usedToday, 1, 'a rejected empty question takes no slot');
+  } finally { t2.close(); }
+});
+test('the whole question stays inside its time budget: a hung API call, no retry when time is short, slow rounds', async () => {
+  const env = { ANTHROPIC_API_KEY: KEY, ASK_DEADLINE_MS: '1500' }, q = { messages: [{ role: 'user', content: 'hi' }] };
+  let fa = await fakeAnthropic(() => ({ hang: true })), t = await app({ fa, env }), t0 = Date.now();
+  try { const r = await t.call('POST', '/api/ask', q, VIEWER); assert.equal(r.status, 502); assert.match(r.json.error, /Could not reach Anthropic/); assert.ok(Date.now() - t0 < 2500, 'aborted at the deadline, not after 120 s'); assert.equal((await t.call('GET', '/api/ask/status', null, VIEWER)).json.usedToday, 0); } finally { t.close(); }
+  fa = await fakeAnthropic(() => ({ status: 500, json: {} })); t = await app({ fa, env }); t0 = Date.now();
+  try { const r = await t.call('POST', '/api/ask', q, VIEWER); assert.equal(r.status, 502); assert.equal(fa.seen.length, 1, 'no retry: not enough time left'); assert.ok(Date.now() - t0 < 1200); } finally { t.close(); }
+  fa = await fakeAnthropic(() => ({ delay: 500, json: { content: [{ type: 'tool_use', id: 'x', name: 'site_status', input: {} }], stop_reason: 'tool_use', usage: {} } })); t = await app({ fa, env }); t0 = Date.now();
+  try { const r = await t.call('POST', '/api/ask', q, VIEWER); assert.equal(r.status, 200); assert.match(r.json.answer, /step or time limit/); assert.ok(Date.now() - t0 < 2300 && fa.seen.length < 8, 'stopped by the clock'); } finally { t.close(); }
+});
+test('a slow tool is cut off at the remaining time and its timer does not linger', async () => {
+  let n = 0; const fa = await fakeAnthropic(() => (++n === 1 ? { json: { content: [{ type: 'tool_use', id: 'x', name: 'marketing_report', input: { report: 'roi' } }], stop_reason: 'tool_use', usage: {} } } : { json: OKJSON }));
+  const ask = createAsk({ ...DEPS, getReport: () => new Promise(() => {}), dataDir: tmp(), env: { ANTHROPIC_BASE_URL: fa.url, ANTHROPIC_API_KEY: KEY, ASK_PROXY_SECRET: 'sekret', ASK_DEADLINE_MS: '5000' }, now: () => NOW });
+  const srv = http.createServer((req, res) => ask.handle(req, res, new URL(req.url, 'http://x'))); await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); const t0 = Date.now();
+  try { const r = await fetch('http://127.0.0.1:' + srv.address().port + '/api/ask', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'x' }] }) }); assert.equal(r.status, 200); assert.ok(Date.now() - t0 < 5600); assert.match(JSON.stringify(fa.seen[1].body.messages.at(-1)), /took too long/); } finally { srv.close(); fa.srv.close(); }
+});
+test('one corrupt line in the question log hides only that line', async () => {
+  const dir = tmp(), t = await app({ dir, env: { ANTHROPIC_API_KEY: KEY } });
+  try {
+    await t.call('POST', '/api/ask', { messages: [{ role: 'user', content: 'first' }] }, ADMIN); fs.appendFileSync(path.join(dir, 'ask-log.jsonl'), '{"at":"broken\n'); await t.call('POST', '/api/ask', { messages: [{ role: 'user', content: 'second' }] }, ADMIN);
+    const lg = (await t.call('GET', '/api/ask/log', null, ADMIN)).json; assert.deepEqual(lg.rows.map((x) => x.q), ['second', 'first']);
+  } finally { t.close(); }
 });
