@@ -9,7 +9,7 @@ Website performance and SEO dashboard for tritorc.com, with a MongoDB Atlas data
 | `dashboard/` | Single-file HTML dashboard (traffic, search, Core Web Vitals, on-page audit, issue log, page explorer, paid advertising). Charts have date ranges, day-to-year grouping and hover values; Core Web Vitals, SEO and the page explorer filter by subdirectory, country and traffic source. Loads its data from the backend API; falls back to its own browser cache when the backend is offline. |
 | `data/` | PowerShell pipeline, all in one folder: the on-page crawler (scores each page 0-1 on crawl, meta, content, links, schema and other, writes an issue log), the MongoDB export, index and Atlas-load scripts, the daily refresh `refresh-all.ps1`, and the dashboard saver. Crawl output (CSVs, `mongo_export/`, `tritorc_data.json`) is written here and is git-ignored. |
 | `backend/` | Node.js backend: read-only API for the dashboard and daily ingest jobs for GA4, Search Console, PageSpeed, CrUX, real-user Core Web Vitals, paid advertising (Meta, Google Ads, LinkedIn), UptimeRobot and the SSL certificate. Also holds `gtm/` (web-vitals tag), `google-ads-script/` (daily export to a Sheet) and `tools/` (LinkedIn export converter, paid CSV import). |
-| `docs/` | MongoDB schema. |
+| `docs/` | MongoDB schema and `ASK_CLAUDE.md` (the "Ask Claude" assistant: what it does, how an admin adds the key, what is sent to Anthropic, how it is deployed). |
 
 ## How the data flows
 

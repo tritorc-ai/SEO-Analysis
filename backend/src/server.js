@@ -11,6 +11,7 @@ import { gzipSync } from 'node:zlib';
 import { inspectIssue, githubConfigured } from './github.js';
 import { handleFixes } from './fixes/api.js';
 import { getAudits, testPage } from './cwvaudit.js';
+import { createAsk } from './ask.js';
 
 let cache = null, cacheAt = 0, building = null, ckIndexed = false;
 async function state() {
@@ -18,6 +19,9 @@ async function state() {
   if (!building) building = (async () => { try { cache = await buildState(await getDb()); cacheAt = Date.now(); return cache; } finally { building = null; } })();
   return building;
 }
+
+// "Ask Claude": questions answered from the data above (see docs/ASK_CLAUDE.md). Claude only gets read-only tools.
+const ask = createAsk({ getState: state, getPaid: async (days) => paidFeed(await getDb(), null, days) });
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
@@ -36,6 +40,7 @@ const server = http.createServer(async (req, res) => {
     if (cfg.apiToken && url.pathname.startsWith('/api/') && url.pathname !== '/api/health' && req.headers.authorization !== 'Bearer ' + cfg.apiToken) {
       res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'unauthorized' }));
     }
+    if (url.pathname.startsWith('/api/ask') && await ask.handle(req, res, url)) return;
     if (req.method === 'GET' && url.pathname === '/api/state') {
       if (url.searchParams.get('fresh') === '1') cache = null;
       const s = await state();

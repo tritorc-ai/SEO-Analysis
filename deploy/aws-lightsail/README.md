@@ -35,3 +35,10 @@ Atlas Network Access already allows `0.0.0.0/0`. You can narrow it to the server
 ```
 sudo -u tritorc git -C /opt/tritorc pull && (cd /opt/tritorc/backend && sudo -u tritorc npm ci --omit=dev) && sudo systemctl restart tritorc-api
 ```
+
+## Ask Claude (optional)
+After the sign-in service is installed (`auth/install.sh`), run once after `git pull`:
+```
+sudo bash /opt/tritorc/deploy/aws-lightsail/enable-ask-claude.sh
+```
+Then an administrator adds the Anthropic key in the dashboard (Connections, Ask Claude). Details: `docs/ASK_CLAUDE.md`.
