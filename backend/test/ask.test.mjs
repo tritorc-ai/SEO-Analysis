@@ -1,5 +1,6 @@
 // Tests for Ask Claude. No real key and no database: the tools run on a state built by the real buildState() from an in-memory fake of MongoDB,
 // and Anthropic is replaced by a tiny local server (ANTHROPIC_BASE_URL). Run with:  npm test   (inside backend/)
+import './env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -7,12 +8,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildState } from '../src/state.js';
-import { createAsk, maskText, maskDeep, fit } from '../src/ask.js';
-import { NOW, fakeDb, fixture, PAID } from './fixture.mjs';
+import { createAsk, maskText, maskDeep, fit, dashboardDefs } from '../src/ask.js';
+import { NOW, fakeDb, fixture, PAID, CHECKLIST, SPEED_DOC, SPEED_SUMMARY, REPORTS } from './fixture.mjs';
 
 let S; const db = fakeDb(fixture());
+const DEPS = { getState: async () => S, getPaid: async () => PAID, getChecklist: async () => CHECKLIST, getReport: async (r) => REPORTS[r] || { error: 'unknown report', rows: [] },
+  getSpeed: async (p) => (p ? (p === '/products/hydraulic-torque-wrench' ? [SPEED_DOC('mobile'), SPEED_DOC('desktop')] : []) : SPEED_SUMMARY) };
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ask-test-'));
-const mk = (extra = {}) => createAsk({ getState: async () => S, getPaid: async () => PAID, dataDir: tmp(), env: { ASK_PROXY_SECRET: 'sekret', ...extra.env }, now: () => NOW, ...extra.opts });
+const mk = (extra = {}) => createAsk({ ...DEPS, dataDir: tmp(), env: { ASK_PROXY_SECRET: 'sekret', ...extra.env }, now: () => NOW, ...extra.opts });
 test.before(async () => { S = await buildState(db); });
 
 /* ---- masking and size ---- */
@@ -30,7 +33,7 @@ test('fit shortens the longest list and keeps valid JSON', () => {
 /* ---- the tools, against the real state shape ---- */
 test('state shape is what the tools expect', () => { assert.ok(S.live.pages['/'] && S.live.daily['2026-12-20'] && S.live.queries.length && S.live.issues.length); });
 test('site_overview: current vs previous period, right arithmetic', async () => {
-  const a = createAsk({ getState: async () => S, getPaid: async () => PAID, dataDir: tmp(), env: {}, now: () => NOW }), r = await a.runTool('site_overview', { days: 30 }, S);
+  const a = createAsk({ ...DEPS, dataDir: tmp(), env: {}, now: () => NOW }), r = await a.runTool('site_overview', { days: 30 }, S);
   assert.deepEqual(r.period, { from: '2026-11-21', to: '2026-12-20', days: 30 }); assert.equal(r.previous_period.from, '2026-10-22');
   assert.equal(r.current.sessions, 9000); assert.equal(r.previous.sessions, 4500); assert.equal(r.change.sessions, 100);
   assert.equal(r.current.search_clicks, 1200); assert.equal(r.current.ctr_pct, 2); assert.equal(r.current.avg_position, 9); assert.equal(r.change.avg_position, -3);
@@ -78,8 +81,8 @@ test('core_web_vitals: statuses and counts, site-wide values flagged', async () 
 test('audit: scores and issue log, e-mail kept out by masking at the loop level', async () => {
   const a = mk(), r = await a.runTool('audit', {}, S);
   assert.equal(r.scores.pages_scored, 2); assert.equal(r.scores.lowest_pages[0].path, '/products/hydraulic-torque-wrench'); assert.equal(r.scores.lowest_pages[0].weakest_component, 'schema'); assert.equal(r.scores.pages_below_threshold, 1);
-  assert.equal(r.issues.matching, 2); assert.equal(r.issues.rows[0].severity, 'Critical'); assert.equal(r.issues.by_status.Resolved, 1);
-  assert.equal((await a.runTool('audit', { show: 'issues', status: 'all' }, S)).issues.matching, 3); assert.equal((await a.runTool('audit', { show: 'issues', severity: 'warning', issue_type: 'meta' }, S)).issues.matching, 1);
+  assert.equal(r.issues.matching, 3); assert.equal(r.issues.rows[0].severity, 'Critical'); assert.equal(r.issues.by_status.Resolved, 1);
+  assert.equal((await a.runTool('audit', { show: 'issues', status: 'all' }, S)).issues.matching, 4); assert.equal((await a.runTool('audit', { show: 'issues', severity: 'warning', issue_type: 'meta' }, S)).issues.matching, 1);
   assert.match(JSON.stringify(a.maskDeep(await a.runTool('audit', { show: 'issues' }, S))), /\[email\].*\[phone\]/);
 });
 test('paid_summary: separate currencies, grouping, filters, empty range', async () => {
@@ -93,9 +96,77 @@ test('site_status: freshness, uptime, SSL, and what is not stored', async () => 
   const a = mk(), r = await a.runTool('site_status', {}, S);
   assert.equal(r.today, '2026-12-21'); assert.equal(r.daily_data.last_day, '2026-12-20'); assert.equal(r.background_refresh.find((x) => x.source === 'ga4').hours_ago, 6);
   assert.equal(r.ssl_certificate.expires, '2027-01-05'); assert.equal(r.ssl_certificate.days_left, 15); assert.equal(r.days_below_100_pct_in_last_30[0].uptime_pct, 98.5); assert.equal(r.paid_advertising.latest_row_date, '2026-12-12');
-  assert.ok(r.not_in_this_dashboards_database.some((x) => /AEO/.test(x)));
+  assert.ok(r.not_in_this_dashboards_database.some((x) => /rank-tracking/.test(x)) && !r.not_in_this_dashboards_database.some((x) => /AEO|Clarity/.test(x)), 'what is now available is no longer listed as missing');
+  assert.equal(r.other_data.aeo_geo.pages_scored, 2); assert.equal(r.other_data.clarity.latest_snapshot_date, '2026-12-21'); assert.equal(r.other_data.clarity.days_of_history, 2); assert.equal(r.other_data.backlink_export.domains, 1000); assert.match(r.other_data.medium_and_roi_reports, /available/);
 });
-test('there are 9 tools, all with a schema', () => { const a = mk(); assert.equal(a.tools.length, 9); for (const t of a.tools) assert.ok(t.name && t.description && t.input_schema.type === 'object'); });
+test('there are 15 tools with unique names, all with a schema', () => { const a = mk(); assert.equal(a.tools.length, 15); assert.equal(new Set(a.tools.map((x) => x.name)).size, 15); for (const t of a.tools) assert.ok(t.name && t.description && t.input_schema.type === 'object'); });
+
+/* ---- the dashboard's own wording (checklist, AEO/GEO signals, backlink export), read from the real HTML page ---- */
+test('dashboardDefs reads the checklist, AEO/GEO signals and backlink export from the real dashboard page', () => {
+  const d = dashboardDefs();
+  assert.deepEqual(d.ok, { checklist: true, aeo: true, backlinks: true });
+  assert.ok(d.ckl.length > 100 && d.ckcat.length === 9 && d.ckl.every((x) => /^[A-J]\d{1,2}$/.test(x.id)), 'ids fit what the checklist API stores');
+  assert.ok(d.ckl.some((x) => x.s === 'p') && d.ckl.some((x) => x.s === 's') && d.ckl.some((x) => x.r) && d.ckl.some((x) => !x.r));
+  assert.equal(d.aisig.aeo.length, 6); assert.equal(d.aisig.geo.length, 8); assert.equal(d.aisig.aeo[0].label, 'Question headings');
+  assert.ok(d.bl.top.length >= 100 && d.bl.top[0].domain);
+  assert.equal(dashboardDefs('/no/such/file.html').ok.checklist, false, 'a missing page degrades instead of crashing');
+});
+
+/* ---- tools for the AEO/GEO, checklist, Clarity, speed, backlinks and report pages ---- */
+test('aeo_geo: scores, gaps, weak pages, site-wide checks', async () => {
+  const a = mk(), r = await a.runTool('aeo_geo', {}, S);
+  assert.equal(r.pages_scored, 2); assert.equal(r.mean_aeo, 65); assert.equal(r.mean_geo, 55); assert.equal(r.share_of_pages_passing_aeo_pct, 50); assert.equal(r.rows[0].path, '/products/hydraulic-torque-wrench'); assert.equal(r.rows[0].aeo, 40);
+  assert.deepEqual(r.rows[0].missing_for_aeo, ['Question headings', 'Short answers', 'FAQ data']); assert.ok(r.most_common_gaps.geo.some((x) => x.signal === 'Author' && x.pages_missing_it === 2));
+  assert.equal(r.site_wide_checks['llms.txt file present'].status, 'needs attention'); assert.equal(r.site_wide_checks['AI crawlers allowed in robots.txt'].status, 'ok');
+  assert.equal((await a.runTool('aeo_geo', { sort_by: 'geo', order: 'desc' }, S)).rows[0].path, '/'); assert.equal((await a.runTool('aeo_geo', { weak_only: true, group: 'Homepage' }, S)).rows.length, 1);
+  assert.equal((await a.runTool('aeo_geo', { group: 'Blog' }, S)).pages_scored, 0);
+});
+test('seo_checklist: summary, one page, filters, and the honest limit', async () => {
+  const a = mk(), r = await a.runTool('seo_checklist', {}, S);
+  assert.ok(r.parameters.total > 100 && r.by_category.length === 9 && /automatic check/.test(r.note)); assert.equal(r.saved_records_total, 4); assert.equal(r.pages_with_saved_items, 1); assert.equal(r.latest_changes[0].item, 'F2');
+  assert.equal(r.latest_changes[0].parameter.length > 3, true); assert.ok(!JSON.stringify(a.maskDeep(r)).includes('98765'), 'phone numbers in notes are masked on the way out');
+  const p = await a.runTool('seo_checklist', { path: '/products/hydraulic-torque-wrench/', category: 'on-page', status: 'all' }, S);
+  assert.equal(p.page_has_saved_ticks, true); assert.equal(p.rows.find((x) => x.id === 'F1').status, 'done'); assert.equal(p.rows.find((x) => x.id === 'F2').status, 'pending'); assert.equal(p.rows.find((x) => x.id === 'F2').ticked_by, 'Rohit'); assert.ok(p.rows.every((x) => x.category === 'On-Page SEO'));
+  assert.ok(p.rows.some((x) => x.status === 'automatic' && x.automatic_check), 'automatic parameters are not guessed');
+  assert.equal((await a.runTool('seo_checklist', { path: '/', scope: 'site', status: 'done' }, S)).rows[0].id, 'A1');
+  const none = createAsk({ getState: async () => S, getPaid: async () => PAID, dataDir: tmp(), env: {}, now: () => NOW }); assert.match((await none.runTool('seo_checklist', {}, S)).error, /not available/);
+});
+test('clarity: site, pages, trend, devices, and no data', async () => {
+  const a = mk(), s = await a.runTool('clarity', {}, S);
+  assert.equal(s.site.sessions, 1000); assert.equal(s.site.rage_clicks_sessions_pct, 1.2); assert.equal(s.site.avg_active_time_seconds, 40); assert.equal(s.devices[0].name, 'Mobile'); assert.equal(s.channels[0].channel, 'OrganicSearch'); assert.equal(s.hours_since_fetch, 5.5); assert.match(s.note, /1 to 3 days/);
+  const p = await a.runTool('clarity', { view: 'pages' }, S); assert.deepEqual(p.rows.map((x) => x.path), ['/products/hydraulic-torque-wrench', '/'], 'tiny pages (under 20 sessions) are left out'); assert.equal(p.rows[0].rage_clicks_sessions_pct, 4.5);
+  assert.equal((await a.runTool('clarity', { view: 'pages', sort_by: 'scroll_depth' }, S)).rows[0].path, '/products/hydraulic-torque-wrench'); assert.equal((await a.runTool('clarity', { view: 'pages', min_sessions: 1 }, S)).rows[0].path, '/tiny');
+  const t = await a.runTool('clarity', { view: 'trend' }, S); assert.deepEqual(t.rows.map((x) => x.date), ['2026-12-20', '2026-12-21']); assert.equal(t.rows[1].rage_clicks_sessions_pct, 1.5);
+  assert.equal((await a.runTool('clarity', { view: 'devices' }, S)).rows[0].devices[0].dead_clicks_sessions_pct, 9);
+  assert.match((await a.runTool('clarity', {}, { live: {} })).error, /No Microsoft Clarity data/);
+  const pd = await a.runTool('page_detail', { path: '/' }, S); assert.equal(pd.clarity_last_3_days.sessions, 400); assert.equal(pd.aeo_geo.aeo, 90); assert.deepEqual(pd.aeo_geo.missing_for_geo, ['Author', 'Date', 'Outside sources', 'Social profiles']);
+});
+test('speed_issues: one page and the all-pages summary', async () => {
+  const a = mk(), r = await a.runTool('speed_issues', { path: '/products/hydraulic-torque-wrench' }, S);
+  assert.equal(r.devices.length, 2); assert.equal(r.devices[0].performance, 45); assert.equal(r.devices[0].issues[0].id, 'uses-optimized-images'); assert.equal(r.devices[0].issues[0].saves_ms, 800); assert.equal(r.devices[0].lcp_phases[0].phase, 'Load delay');
+  assert.equal((await a.runTool('speed_issues', { path: '/products/hydraulic-torque-wrench', device: 'desktop', kind: 'css' }, S)).devices[0].issues.length, 1); assert.equal((await a.runTool('speed_issues', { path: '/products/hydraulic-torque-wrench', device: 'desktop', kind: 'fonts' }, S)).devices[0].issues.length, 0);
+  assert.match((await a.runTool('speed_issues', { path: '/nope' }, S)).error, /No speed audit/);
+  const s = await a.runTool('speed_issues', {}, S); assert.equal(s.worst_pages[0].path, '/products/hydraulic-torque-wrench'); assert.equal(s.worst_pages[0].failing_audits, 2); assert.equal(s.most_common_issues_across_pages[0].pages, 2);
+});
+test('backlinks: the bundled export, filters and what it cannot know', async () => {
+  const a = mk(), r = await a.runTool('backlinks', {}, S);
+  assert.equal(r.referring_domains_listed, 1000); assert.equal(r.dofollow_domains + r.nofollow_domains, 1000); assert.ok(r.exported_on && r.provider && /older|as old as/i.test(r.note)); assert.ok(r.rows[0].authority >= r.rows[1].authority);
+  const g = await a.runTool('backlinks', { text: 'github', attr: 'nofollow', limit: 3 }, S); assert.ok(g.rows.length >= 1 && g.rows.every((x) => /github/.test(x.domain) && /nofollow/.test(x.attr)));
+  assert.ok((await a.runTool('backlinks', { min_authority: 90 }, S)).rows.every((x) => x.authority >= 90));
+});
+test('marketing_report: sums by medium, month and filters; derived ratios; errors pass through', async () => {
+  const a = mk(), r = await a.runTool('marketing_report', { report: 'medium', from: '2026-12-01', to: '2026-12-20' }, S);
+  assert.equal(r.grouped_by, 'medium'); assert.equal(r.rows[0].group, 'Google Ads'); assert.equal(r.rows[0].spends, 80000); assert.equal(r.rows[0].leads, 16); assert.equal(r.rows[0].cost_per_lead_inr, 5000); assert.equal(r.rows[0].sales_value_per_rupee_spent, 5);
+  assert.equal(r.totals.leads, 36); assert.equal(r.totals.sales_value, 1900000); assert.deepEqual(r.erpnext_orders_not_linked_to_a_lead, { orders: 2, value_inr: 250000 }, 'only orders inside the range');
+  assert.deepEqual(r.available_group_by, ['month', 'type', 'team', 'medium']); assert.equal(r.currency, 'INR');
+  const m = await a.runTool('marketing_report', { report: 'medium', group_by: 'month', from: '2026-12-01', to: '2026-12-20' }, S); assert.deepEqual(m.rows.map((x) => x.group), ['2026-12']);
+  const w = await a.runTool('marketing_report', { report: 'medium', group_by: 'team', where: { team: 'uae' }, from: '2026-12-01', to: '2026-12-20' }, S); assert.deepEqual(w.rows.map((x) => x.group), ['UAE']);
+  assert.equal((await a.runTool('marketing_report', { report: 'medium', text: 'website', from: '2026-12-01', to: '2026-12-20' }, S)).totals.leads, 20);
+  const roi = await a.runTool('marketing_report', { report: 'roi', from: '2026-12-01', to: '2026-12-20' }, S); assert.equal(roi.grouped_by, 'channel'); assert.equal(roi.rows[0].group, 'Google Ads'); assert.equal(roi.rows[0].cost_per_lead_inr, 6250); assert.match(roi.notes[0], /Definitions/);
+  assert.match((await a.runTool('marketing_report', { report: 'medium', group_by: 'colour' }, S)).error, /group_by must be month or one of: type, team, medium/);
+  assert.match((await a.runTool('marketing_report', { report: 'nope' }, S)).error, /report must be one of/); assert.match((await a.runTool('marketing_report', { report: 'campaign' }, S)).error, /LEADDESK_KEY/);
+  const slow = createAsk({ ...DEPS, getReport: async () => { throw new Error('Lead Desk: 503'); }, dataDir: tmp(), env: {}, now: () => NOW }); await assert.rejects(slow.runTool('marketing_report', { report: 'roi' }, S), /503/, 'the loop turns a thrown tool error into a message for Claude');
+});
 
 /* ---- fake Anthropic and the HTTP routes ---- */
 function fakeAnthropic(script) {
@@ -109,7 +180,7 @@ function fakeAnthropic(script) {
 }
 async function app(extra = {}) {
   const fa = extra.fa || (await fakeAnthropic(() => ({ json: { content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } } })));
-  const ask = createAsk({ getState: async () => S, getPaid: async () => PAID, dataDir: extra.dir || tmp(), env: { ANTHROPIC_BASE_URL: fa.url, ASK_PROXY_SECRET: 'sekret', ...extra.env }, now: () => NOW });
+  const ask = createAsk({ ...DEPS, dataDir: extra.dir || tmp(), env: { ANTHROPIC_BASE_URL: fa.url, ASK_PROXY_SECRET: 'sekret', ...extra.env }, now: () => NOW });
   const srv = http.createServer(async (req, res) => { if (!(await ask.handle(req, res, new URL(req.url, 'http://x')))) { res.writeHead(404); res.end('{}'); } });
   await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); const base = 'http://127.0.0.1:' + srv.address().port;
   const call = async (method, p, body, who, hdrs = {}) => {
@@ -147,7 +218,7 @@ test('the saved key is in a private file only, and the log has no key', async ()
     await t.call('PUT', '/api/ask/settings', { key: KEY }, ADMIN); await t.call('POST', '/api/ask', { messages: [{ role: 'user', content: 'hi' }] }, ADMIN);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'secrets.json'), 'utf8')).anthropicKey, KEY);
     for (const f of ['settings.json', 'usage.json', 'ask-log.jsonl']) assert.ok(!fs.readFileSync(path.join(dir, f), 'utf8').includes(KEY), f);
-    const t2 = createAsk({ getState: async () => S, getPaid: async () => PAID, dataDir: dir, env: {}, now: () => NOW }); assert.equal(t2.settings().model, 'claude-sonnet-5-5'); // restarts read the saved files
+    const t2 = createAsk({ ...DEPS, dataDir: dir, env: {}, now: () => NOW }); assert.equal(t2.settings().model, 'claude-sonnet-5-5'); // restarts read the saved files
   } finally { t.close(); }
 });
 test('environment key wins over the saved one', async () => {
@@ -165,9 +236,9 @@ test('tool-use loop: tools run, results are masked, answer returned, usage count
   try {
     const r = await t.call('POST', '/api/ask', { messages: [{ role: 'user', content: 'How are we doing? my number is +91 98765 43210' }], context: { view: 'exec', page: '/products/bolt-tensioners' } }, VIEWER);
     assert.equal(r.status, 200); assert.equal(r.json.answer, 'Sessions are up.'); assert.deepEqual(r.json.tools.sort(), ['audit and issues', 'site overview']); assert.equal(r.json.used, 1);
-    const first = fa.seen[0].body; assert.equal(first.tools.length, 9); assert.match(first.system, /Today is 2026-12-21/); assert.match(first.system, /Sahil/); assert.match(first.system, /Executive overview/); assert.match(first.system, /\/products\/bolt-tensioners/);
+    const first = fa.seen[0].body; assert.equal(first.tools.length, 15); assert.match(first.system, /Today is 2026-12-21/); assert.match(first.system, /Sahil/); assert.match(first.system, /Executive overview/); assert.match(first.system, /\/products\/bolt-tensioners/);
     assert.match(first.system, /never invent|Never invent/i); assert.match(first.system, /missing, empty or old/);
-    assert.ok(leaked.includes('"matching":2') && leaked.includes('[email]') && leaked.includes('[phone]') && !leaked.includes('sales@tritorc.com') && !leaked.includes('4000 1234'));
+    assert.ok(leaked.includes('"matching":3') && leaked.includes('[email]') && leaked.includes('[phone]') && !leaked.includes('sales@tritorc.com') && !leaked.includes('4000 1234'));
     assert.ok(JSON.parse(JSON.parse(JSON.stringify(fa.seen[1].body.messages.at(-1).content))[0].content).issues, 'tool results are valid JSON');
     const used = await t.call('GET', '/api/ask/status', null, ADMIN); assert.equal(used.json.usedToday, 0, 'counted per person');
     const lg = (await t.call('GET', '/api/ask/log', null, ADMIN)).json; assert.equal(lg.rows[0].user, 'sahil'); assert.equal(lg.rows[0].in, 400); assert.ok(!lg.rows[0].q.includes('98765')); assert.deepEqual(lg.today, { sahil: 1 });

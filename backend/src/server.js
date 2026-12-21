@@ -21,7 +21,12 @@ async function state() {
 }
 
 // "Ask Claude": questions answered from the data above (see docs/ASK_CLAUDE.md). Claude only gets read-only tools.
-const ask = createAsk({ getState: state, getPaid: async (days) => paidFeed(await getDb(), null, days) });
+const ask = createAsk({
+  getState: state, getPaid: async (days) => paidFeed(await getDb(), null, days),
+  getChecklist: async () => listChecklist(await getDb()),                                  // ticks and notes the team saved
+  getSpeed: async (path) => getAudits(await getDb(), path),                                  // per-page Lighthouse issues (read only; never runs a test)
+  getReport: async (report, from, to) => (report === 'medium' ? mediumDaily(await getDb(), from, to) : reportDaily(await getDb(), report, from, to))   // Medium-wise and ROI tabs
+});
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');

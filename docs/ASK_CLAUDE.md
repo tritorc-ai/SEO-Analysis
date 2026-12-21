@@ -6,7 +6,7 @@ Claude answers from the dashboard's own data. It is built the same way as Ask Cl
 
 ## What it can and cannot do
 
-- **Read only.** The server gives Claude nine read-only tools that run on the server against the data the dashboard shows. Claude cannot change, delete or send anything.
+- **Read only.** The server gives Claude fifteen read-only tools that run on the server against the data the dashboard shows. Claude cannot change, delete or send anything.
 - **The key stays on the server.** The server calls Anthropic's API itself (`POST https://api.anthropic.com/v1/messages`, no SDK). The key is never sent to a browser; the dashboard only ever learns its last four characters, and only administrators see even that.
 - **Honest about gaps.** Claude is told to quote numbers exactly as the tools return them, never invent numbers, and say when data is missing or old. It has a `site_status` tool for refresh times, uptime, SSL expiry and a list of things this dashboard does not store.
 
@@ -22,9 +22,15 @@ Claude answers from the dashboard's own data. It is built the same way as Ask Cl
 | `core_web_vitals` | LCP, INP, CLS and Lighthouse per page, mobile or desktop, with good / needs improvement / poor counts. |
 | `audit` | Crawler audit scores (mean, median, lowest pages, weakest component) and the issue log (counts, open critical issues, evidence and fix). |
 | `paid_summary` | Meta, Google Ads and LinkedIn spend, clicks, CTR, CPC, conversions and leads by platform, account, campaign or month; each currency kept separate. |
-| `site_status` | Data freshness per background job, first and last day stored, uptime for 7/30/90 days, SSL expiry, paid-data coverage, and what is not stored. |
+| `aeo_geo` | AEO (answer-engine) and GEO (AI-tool) readiness: mean scores, the share of pages passing, the most common gaps, the AI-crawler robots.txt and llms.txt checks, and the weakest pages with what each is missing. |
+| `seo_checklist` | The SEO checklist (119 parameters in 9 sections): progress by section and the latest ticks and notes the team saved, or one page's parameters as done, pending or automatic. |
+| `clarity` | Microsoft Clarity behaviour: rage clicks, dead clicks, quick-backs, scroll depth, active time for the site (last 3 days, devices, channels, referrers), by page, as a daily trend, or by device. |
+| `speed_issues` | The failing Lighthouse audits behind poor Core Web Vitals for one page (what is slow, time and bytes it would save, the LCP element), or the worst pages and the issues common to many pages. |
+| `backlinks` | Referring domains (authority, dofollow, links, suspicious flags), most linked pages and anchor texts from the export bundled with the dashboard. |
+| `marketing_report` | The Medium-wise and ROI tabs in rupees: leads, quotes, sales and ad spend by medium or channel (`medium`, `roi`, `funnel`), campaigns, keywords, creatives, product, industry, and web traffic by device, landing page, geography, hour or attribution. Sums by any column or by month, with filters. Reads the Lead Desk and ERPNext live (totals only, no names). |
+| `site_status` | Data freshness per background job (including Clarity), first and last day stored, uptime for 7/30/90 days, SSL expiry, paid-data coverage, what other data exists, and what is not stored. |
 
-What the dashboard's database does **not** hold, so Claude will say it cannot answer: backlink data (imports live in each person's browser), AEO/GEO (AI-search) scores, Microsoft Clarity, a checklist/task tracker, and rank history (only the latest Search Console window of queries is stored). Page and query figures are the latest 28-day window compared with the 28 days before, as on the Page explorer; the site-wide and paid numbers follow the chosen date range.
+What Claude cannot answer, and says so: keyword rank history (only the latest Search Console window of queries is stored), backlink imports someone made in their own browser (only the export bundled with the dashboard is visible, and it is as old as its date), issue status edits made in a browser, and anything on the separate Social media dashboard. On the SEO checklist only manual ticks and notes are stored on the server; parameters with an automatic check are worked out in the browser, so Claude can say which parameters are automatic but not their result. Page and query figures are the latest 28-day window compared with the 28 days before, as on the Page explorer; the site-wide, paid and report numbers follow the chosen date range. Clarity only reaches back 1 to 3 days plus what the dashboard stored since. The checklist wording, the AEO/GEO signal names and the backlink export are read from the dashboard page itself (`dashboard/TRITORC_Website_SEO_Dashboard.html`), so they always match what people see.
 
 ## Setting it up (administrator)
 
@@ -48,7 +54,7 @@ nginx asks the sign-in service (`auth/`) who the person is. For `/api/ask` only,
 ## What is sent to Anthropic
 
 - The question, up to the last 14 chat messages (4,000 characters each), a system prompt with today's date and the person's name, and the names of the dashboard page and the page path being looked at.
-- Tool results: page paths and titles, search queries, traffic, search and ad numbers, issue evidence and fixes. Each result is size-limited.
+- Tool results: page paths and titles, search queries, traffic, search, behaviour and ad numbers, issue evidence and fixes, checklist ticks and notes, and the marketing totals of the medium-wise and ROI reports (lead, quotation and sales counts and rupee values per medium, campaign and so on: totals only, never lead names). Each result is size-limited. Anyone who can open the dashboard can already see these on the Medium-wise & ROI tab.
 - **E-mail addresses and phone numbers are masked** (`[email]`, `[phone]`) in everything sent, including questions in the log.
 - Not sent: the Anthropic key, Mongo credentials, ad-platform tokens, user accounts or passwords.
 - Check Anthropic's current terms for how API data is handled before switching it on.
@@ -68,20 +74,28 @@ Nothing in this folder is committed. The key is also scrubbed from any error tex
 
 ## Deployment (Lightsail server)
 
-The code is in the existing API process, so the service to restart is **`tritorc-api`**. There is no new service and no new port.
+The code is in the existing API process, so the service to restart is **`tritorc-api`**. There is no new service and no new port. Nothing in this change touches `auth/`.
+
+The server's working tree in `/opt/tritorc` can hold local changes of its own (for example the sign-in code files in `auth/`). Bring in the new commits without overwriting them: a fast-forward only, as the `tritorc` user that owns the folder, and never `git reset`, `git checkout .` or `git stash` there.
 
 ```
-sudo -u tritorc git -C /opt/tritorc pull
+cd /opt/tritorc
+sudo -u tritorc git status --short                 # expect only your local auth/ files; nothing under backend/, dashboard/ or deploy/
+sudo -u tritorc git fetch origin feat/ask-claude-checklist
+sudo -u tritorc git merge --ff-only FETCH_HEAD     # refuses (changes nothing) if it cannot fast-forward; leaves local auth/ edits alone
 sudo bash /opt/tritorc/deploy/aws-lightsail/enable-ask-claude.sh
 ```
 
-`enable-ask-claude.sh` (safe to re-run):
+(Once the branch is merged into the branch the server follows, a plain `sudo -u tritorc git -C /opt/tritorc pull --ff-only` does the same.) `git merge --ff-only` and `git pull --ff-only` only stop when an incoming commit changes a file that has local edits; this change adds files and edits `backend/`, `dashboard/`, `docs/`, `deploy/`, `README.md` and `.gitignore`, so the local `auth/` edits are not in its way.
 
-1. adds `ASK_PROXY_SECRET=<random>` to `/etc/tritorc/api.env` if it is not there,
-2. adds one `location /api/ask { ... }` block to the SEO nginx site (`deploy/aws-lightsail/patch-nginx-ask.py`; it needs the sign-in service already installed, keeps a backup in `/root`, and restores it if `nginx -t` fails). That block also raises the read timeout to 180 s because a question can take a minute,
-3. reloads nginx and restarts `tritorc-api`.
+`enable-ask-claude.sh` (safe to re-run, and it does not pull or reset anything):
 
-The dashboard page (`dashboard/TRITORC_Website_SEO_Dashboard.html`) is served from the same folder, so the `git pull` updates it. Then an administrator adds the key as above.
+1. checks that the new code is on disk and that the sign-in service is already set up in the nginx site,
+2. adds `ASK_PROXY_SECRET=<random>` to `/etc/tritorc/api.env` if it is not there,
+3. adds one `location /api/ask { ... }` block to the SEO nginx site (`deploy/aws-lightsail/patch-nginx-ask.py`; keeps a backup in `/root` and restores it if `nginx -t` fails). The existing `location /api/ {` is not changed. The new block also raises the read timeout to 180 s because a question can take a minute,
+4. reloads nginx and restarts `tritorc-api`.
+
+The dashboard page is served from the same folder, so the merge updates it. Then an administrator adds the key as above.
 
 Requirements: Node 22 (already required), outbound HTTPS from the server to `api.anthropic.com`. If the test button says it cannot reach Anthropic and the server has IPv6 problems, add `NODE_OPTIONS=--dns-result-order=ipv4first` to `/etc/tritorc/api.env` (the sign-in service needed the same for Brevo).
 
@@ -97,4 +111,4 @@ npm ci
 npm test
 ```
 
-The tests build the dashboard state with the real `buildState()` from an in-memory fake of MongoDB, run every tool on it, and run the whole tool-use loop and the HTTP routes against a tiny fake Anthropic server (`ANTHROPIC_BASE_URL`). They need no key and no database.
+The tests build the dashboard state with the real `buildState()` from an in-memory fake of MongoDB (including AEO/GEO signals and Clarity snapshots), run every tool on it (the checklist, speed, report and backlink tools get small stand-ins for their data sources, and read the real dashboard HTML for the checklist wording), and run the whole tool-use loop and the HTTP routes against a tiny fake Anthropic server (`ANTHROPIC_BASE_URL`). They need no key and no database.

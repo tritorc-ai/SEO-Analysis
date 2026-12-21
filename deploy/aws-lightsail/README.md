@@ -37,7 +37,7 @@ sudo -u tritorc git -C /opt/tritorc pull && (cd /opt/tritorc/backend && sudo -u 
 ```
 
 ## Ask Claude (optional)
-After the sign-in service is installed (`auth/install.sh`), run once after `git pull`:
+After the sign-in service is installed (`auth/install.sh`) and the new code is on the server (fast-forward only, see `docs/ASK_CLAUDE.md`; the working tree may hold local edits in `auth/`), run once:
 ```
 sudo bash /opt/tritorc/deploy/aws-lightsail/enable-ask-claude.sh
 ```
