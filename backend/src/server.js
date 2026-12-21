@@ -20,9 +20,14 @@ async function state() {
   return building;
 }
 
+// Ask Claude does not need to wait for a rebuild: it takes the state that is already held (up to 15 minutes old) and refreshes it in the background once it is a minute old.
+function stateForAsk() {
+  if (cache && Date.now() - cacheAt < 15 * 60_000) { if (Date.now() - cacheAt >= 60_000) state().catch(() => {}); return cache; }
+  return state();
+}
 // "Ask Claude": questions answered from the data above (see docs/ASK_CLAUDE.md). Claude only gets read-only tools.
 const ask = createAsk({
-  getState: state, getPaid: async (days) => paidFeed(await getDb(), null, days),
+  getState: stateForAsk, getPaid: async (days) => paidFeed(await getDb(), null, days),
   getChecklist: async () => listChecklist(await getDb()),                                  // ticks and notes the team saved
   getSpeed: async (path) => getAudits(await getDb(), path),                                  // per-page Lighthouse issues (read only; never runs a test)
   getReport: async (report, from, to) => (report === 'medium' ? mediumDaily(await getDb(), from, to) : reportDaily(await getDb(), report, from, to))   // Medium-wise and ROI tabs
@@ -119,4 +124,4 @@ const server = http.createServer(async (req, res) => {
 // Local: 127.0.0.1 only. Hosted (HOST=0.0.0.0, PORT set by Render): all interfaces, and API_TOKEN is then mandatory.
 const host = process.env.HOST || '127.0.0.1';
 if (host !== '127.0.0.1' && host !== 'localhost' && !cfg.apiToken) { console.error('Refusing to listen on ' + host + ' without API_TOKEN set.'); process.exit(1); }
-server.listen(cfg.port, host, () => log(`TRITORC backend listening on http://${host}:${cfg.port}  (db: ${cfg.dbName})`));
+server.listen(cfg.port, host, () => { log(`TRITORC backend listening on http://${host}:${cfg.port}  (db: ${cfg.dbName})`); if (cfg.mongoUri) state().catch((e) => log('first state build failed: ' + e.message)); });   // warm the cache so the first question or page load is quick

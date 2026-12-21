@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildState } from '../src/state.js';
-import { createAsk, maskText, maskDeep, fit, dashboardDefs } from '../src/ask.js';
+import { createAsk, maskText, maskDeep, fit, compact, dashboardDefs } from '../src/ask.js';
 import { NOW, fakeDb, fixture, PAID, CHECKLIST, SPEED_DOC, SPEED_SUMMARY, REPORTS } from './fixture.mjs';
 
 let S; const db = fakeDb(fixture());
@@ -237,8 +237,9 @@ test('tool-use loop: tools run, results are masked, answer returned, usage count
   try {
     const r = await t.call('POST', '/api/ask', { messages: [{ role: 'user', content: 'How are we doing? my number is +91 98765 43210' }], context: { view: 'exec', page: '/products/bolt-tensioners' } }, VIEWER);
     assert.equal(r.status, 200); assert.equal(r.json.answer, 'Sessions are up.'); assert.deepEqual(r.json.tools.sort(), ['audit and issues', 'site overview']); assert.equal(r.json.used, 1);
-    const first = fa.seen[0].body; assert.equal(first.tools.length, 15); assert.match(first.system, /Today is 2026-12-21/); assert.match(first.system, /Sahil/); assert.match(first.system, /Executive overview/); assert.match(first.system, /\/products\/bolt-tensioners/);
-    assert.match(first.system, /never invent|Never invent/i); assert.match(first.system, /missing, empty or old/);
+    const first = fa.seen[0].body; assert.equal(first.tools.length, 15); const sysText = first.system.map((b) => b.text).join('\n'); assert.match(sysText, /Today is 2026-12-21/); assert.match(sysText, /Sahil/); assert.match(sysText, /Executive overview/); assert.match(sysText, /\/products\/bolt-tensioners/);
+    assert.deepEqual(first.system.map((b) => !!b.cache_control), [true, false], 'the fixed prompt is cached, the per-question part is not'); assert.ok(!first.system[0].text.includes('2026-12-21') && !first.system[0].text.includes('Sahil'), 'nothing that changes per person is in the cached part'); assert.deepEqual(first.tools.map((x) => !!x.cache_control), [...Array(14).fill(false), true], 'cache breakpoint on the last tool');
+    assert.match(sysText, /never invent|Never invent/i); assert.match(sysText, /missing, empty or old/); assert.match(sysText, /as few tools as you can/);
     assert.ok(leaked.includes('"matching":3') && leaked.includes('[email]') && leaked.includes('[phone]') && !leaked.includes('sales@tritorc.com') && !leaked.includes('4000 1234'));
     assert.ok(JSON.parse(JSON.parse(JSON.stringify(fa.seen[1].body.messages.at(-1).content))[0].content).issues, 'tool results are valid JSON');
     const used = await t.call('GET', '/api/ask/status', null, ADMIN); assert.equal(used.json.usedToday, 0, 'counted per person');
@@ -325,4 +326,47 @@ test('one corrupt line in the question log hides only that line', async () => {
     await t.call('POST', '/api/ask', { messages: [{ role: 'user', content: 'first' }] }, ADMIN); fs.appendFileSync(path.join(dir, 'ask-log.jsonl'), '{"at":"broken\n'); await t.call('POST', '/api/ask', { messages: [{ role: 'user', content: 'second' }] }, ADMIN);
     const lg = (await t.call('GET', '/api/ask/log', null, ADMIN)).json; assert.deepEqual(lg.rows.map((x) => x.q), ['second', 'first']);
   } finally { t.close(); }
+});
+/* ---- speed: timing log, parallel tools, cached sources, compact results, state prefetch ---- */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const twoTools = (b) => (typeof b.messages.at(-1).content === 'string' ? { json: { content: [{ type: 'tool_use', id: 'a', name: 'seo_checklist', input: {} }, { type: 'tool_use', id: 'b', name: 'speed_issues', input: {} }, { type: 'tool_use', id: 'c', name: 'site_overview', input: {} }], stop_reason: 'tool_use', usage: { input_tokens: 100, output_tokens: 10, cache_creation_input_tokens: 5000 } } } : { json: { ...OKJSON, usage: { input_tokens: 50, output_tokens: 5, cache_read_input_tokens: 5000 } } });
+test('compact drops empty fields inside lists only', () => {
+  assert.deepEqual(compact({ a: null, rows: [{ x: 1, y: null, z: '', w: 0, n: { q: null } }], t: { k: null } }), { a: null, rows: [{ x: 1, w: 0, n: { q: null } }], t: { k: null } });
+});
+async function plain(extraDeps, env, script) {
+  const fa = await fakeAnthropic(script || twoTools), dir = tmp(), calls = {};
+  const count = (k, fn, ms = 0) => async (...x) => { calls[k] = (calls[k] || 0) + 1; if (ms) await sleep(ms); return fn(...x); };
+  const ask = createAsk({ ...DEPS, getChecklist: count('checklist', () => CHECKLIST, 400), getSpeed: count('speed', (p) => (p ? [] : SPEED_SUMMARY), 400), ...extraDeps(count), dataDir: dir, env: { ANTHROPIC_BASE_URL: fa.url, ANTHROPIC_API_KEY: KEY, ASK_PROXY_SECRET: 'sekret', ...env }, now: () => NOW });
+  const srv = http.createServer((req, res) => ask.handle(req, res, new URL(req.url, 'http://x'))); await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  const post = (j) => fetch('http://127.0.0.1:' + srv.address().port + '/api/ask', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(j) }).then((r) => r.json());
+  return { fa, dir, calls, post: () => post({ messages: [{ role: 'user', content: 'x' }] }), close: () => { srv.close(); fa.srv.close(); }, log: () => fs.readFileSync(path.join(dir, 'ask-log.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)) };
+}
+test('tools of one step run side by side and in order; every step is timed in the log; cache tokens are counted', async () => {
+  const p = await plain(() => ({}));
+  try {
+    const t0 = Date.now(), r = await p.post(), took = Date.now() - t0;
+    assert.equal(r.answer, 'ok'); assert.ok(took < 750, 'two 400 ms sources ran together, took ' + took);
+    const res = p.fa.seen[1].body.messages.at(-1).content; assert.deepEqual(res.map((x) => x.tool_use_id), ['a', 'b', 'c'], 'results keep the order of the calls'); assert.ok(JSON.parse(res[1].content).worst_pages);
+    const row = p.log().at(-1); assert.equal(row.rounds_ms.length, 2); assert.deepEqual(row.tools_ms.map((x) => x.tool), ['seo_checklist', 'speed_issues', 'site_overview']); assert.ok(row.tools_ms[0].ms >= 350 && row.tools_ms[2].ms < 200);
+    assert.ok(typeof row.state_ms === 'number' && row.ms >= 400 && row.in === 150 && row.out === 15 && row.tokens_cache_write === 5000 && row.tokens_cache_read === 5000);
+  } finally { p.close(); }
+});
+test('slow sources are read once per minute and shared by repeated and parallel questions; failures are not kept', async () => {
+  let p = await plain(() => ({}));
+  try { await Promise.all([p.post(), p.post()]); await p.post(); assert.deepEqual([p.calls.checklist, p.calls.speed], [1, 1]); } finally { p.close(); }
+  p = await plain(() => ({}), { ASK_CACHE_MS: '0' });
+  try { await p.post(); await p.post(); assert.deepEqual([p.calls.checklist, p.calls.speed], [2, 2]); } finally { p.close(); }
+  let n = 0; p = await plain((count) => ({ getChecklist: count('c2', async () => { if (++n === 1) throw new Error('db blip'); return CHECKLIST; }) }));
+  try { await p.post(); await p.post(); assert.equal(p.calls.c2, 2, 'the failed read was tried again'); } finally { p.close(); }
+});
+test('the dashboard data loads while the first model call is under way', async () => {
+  const fb = await fakeAnthropic((b, n) => (n === 1 ? { delay: 500, json: { content: [{ type: 'tool_use', id: 'z', name: 'site_overview', input: {} }], stop_reason: 'tool_use', usage: {} } } : { json: OKJSON }));
+  const ask = createAsk({ ...DEPS, getState: async () => { await sleep(500); return S; }, dataDir: tmp(), env: { ANTHROPIC_BASE_URL: fb.url, ANTHROPIC_API_KEY: KEY, ASK_PROXY_SECRET: 'sekret' }, now: () => NOW });
+  const srv = http.createServer((req, res) => ask.handle(req, res, new URL(req.url, 'http://x'))); await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  try { const t0 = Date.now(), r = await fetch('http://127.0.0.1:' + srv.address().port + '/api/ask', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'x' }] }) }).then((x) => x.json()); assert.equal(r.answer, 'ok'); assert.ok(Date.now() - t0 < 850, 'slow state (500 ms) and the first model call (500 ms) overlapped: ' + (Date.now() - t0)); } finally { srv.close(); fb.srv.close(); }
+});
+test('max_tokens is 1200 even if an older settings file saved 1800; the model is unchanged', async () => {
+  const dir = tmp(); fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ model: 'claude-sonnet-5-5', maxTokens: 1800, dailyLimit: 60, enabled: true }));
+  const t = await app({ dir, env: { ANTHROPIC_API_KEY: KEY } });
+  try { await t.call('POST', '/api/ask', { messages: [{ role: 'user', content: 'hi' }] }, ADMIN); assert.equal(t.fa.seen[0].body.max_tokens, 1200); assert.equal(t.fa.seen[0].body.model, 'claude-sonnet-5-5'); } finally { t.close(); }
 });

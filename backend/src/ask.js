@@ -13,7 +13,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 export const MODELS = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'];
-const DEF = { enabled: true, model: 'claude-sonnet-5-5', dailyLimit: 60, maxTokens: 1800 };
+const DEF = { enabled: true, model: 'claude-sonnet-5-5', dailyLimit: 60, maxTokens: 1200 };
 const MAX_ROUNDS = 8, MAX_INFLIGHT = 6, RESULT_CHARS = 14_000;   // a question gets DEADLINE_MS (default 150 s) in total, models and tools included; nginx cuts at 180 s
 const AUDIT_WEIGHTS = { crawl: 25, meta: 20, content: 15, links: 15, schema: 15, other: 10 }, AUDIT_THRESHOLD = 80; // the dashboard's defaults (Settings can change them in a browser only)
 
@@ -40,6 +40,13 @@ export function maskDeep(o) {
   if (Array.isArray(o)) return o.map(maskDeep);
   if (!o || typeof o !== 'object') return o;
   const r = {}; for (const [k, v] of Object.entries(o)) r[k] = maskDeep(v); return r;
+}
+// Fewer tokens for the second model round: inside lists, drop fields that are null or empty (a missing field in a row means no data). Totals and top-level fields keep their nulls.
+export function compact(o, inList = false) {
+  if (Array.isArray(o)) return o.map((x) => compact(x, true));
+  if (!o || typeof o !== 'object') return o;
+  const r = {}; for (const [k, v] of Object.entries(o)) { if (inList && (v === null || v === undefined || v === '')) continue; r[k] = compact(v, inList && Array.isArray(v) ? true : false); }
+  return r;
 }
 // keep a tool result under the size limit by shortening its longest list, so the JSON stays valid
 export function fit(o, max = RESULT_CHARS) {
@@ -78,7 +85,17 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
   const today = () => now().toLocaleDateString('en-CA', { timeZone: TZ }); // YYYY-MM-DD in the office's time zone
   const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const writeJson = (f, o) => { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); const t = f + '.tmp'; fs.writeFileSync(t, JSON.stringify(o), { mode: 0o600 }); fs.renameSync(t, f); };
-  let settings = Object.assign({}, DEF, readJson(F.settings, {})), secrets = readJson(F.secrets, {}), usage = readJson(F.usage, {});
+  let settings = Object.assign({}, DEF, readJson(F.settings, {}), { maxTokens: DEF.maxTokens }), secrets = readJson(F.secrets, {}), usage = readJson(F.usage, {});
+
+  // ---- short-lived cache for the slow data sources (database reads, Lead Desk / ERPNext reports): repeated and parallel questions share one read.
+  // The dashboard itself refreshes its data every 30 minutes, so a minute of staleness is invisible. Failed reads are never kept.
+  const CACHE_MS = env.ASK_CACHE_MS === undefined || env.ASK_CACHE_MS === '' ? 60_000 : Math.max(0, Number(env.ASK_CACHE_MS) || 0), memos = new Map();
+  const memo = (key, fn) => {
+    const h = memos.get(key); if (h && Date.now() - h.at < CACHE_MS) return h.p;
+    const e = { at: Date.now(), p: Promise.resolve().then(fn) }; memos.set(key, e); e.p.catch(() => { if (memos.get(key) === e) memos.delete(key); });
+    if (memos.size > 80) for (const [k, v] of memos) if (Date.now() - v.at >= CACHE_MS) memos.delete(k);
+    return e.p;
+  };
 
   // ---- the key: the ANTHROPIC_API_KEY environment variable wins, otherwise the one an admin saved (git-ignored file, never sent to a browser)
   const apiKey = () => env.ANTHROPIC_API_KEY || secrets.anthropicKey || '';
@@ -216,7 +233,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
       && (a.max_position == null || (r.avg_position != null && r.avg_position <= a.max_position)) && (a.min_position == null || (r.avg_position != null && r.avg_position >= a.min_position)));
     const k = SORTS[a.sort_by] ? a.sort_by : 'clicks', asc = a.order ? a.order === 'asc' : k === 'position', f = SORTS[k];
     L.sort((x, y) => { const vx = f(x), vy = f(y); if (vx == null || vy == null) return (vx == null) - (vy == null); return asc ? vx - vy : vy - vx; });
-    return { window: 'The most recent 28-day window ingested (Search Console and GA4), compared with the 28 days before it. It does not follow a date range.', total_matches: L.length, sorted_by: k + (asc ? ' ascending' : ' descending'), rows: L.slice(0, Math.min(25, Math.max(1, +a.limit || 15))) };
+    return { window: 'The most recent 28-day window ingested (Search Console and GA4), compared with the 28 days before it. It does not follow a date range.', total_matches: L.length, sorted_by: k + (asc ? ' ascending' : ' descending'), rows: L.slice(0, Math.min(25, Math.max(1, +a.limit || 10))) };
   }
 
   function toolQueries(a, S) {
@@ -233,7 +250,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
     const k = ['clicks', 'impressions', 'position', 'ctr'].includes(a.sort_by) ? a.sort_by : 'clicks', f = { clicks: (r) => r.clicks, impressions: (r) => r.impressions, position: (r) => r.avg_position, ctr: (r) => r.ctr_pct }[k], asc = a.order ? a.order === 'asc' : k === 'position';
     L.sort((x, y) => { const vx = f(x), vy = f(y); if (vx == null || vy == null) return (vx == null) - (vy == null); return asc ? vx - vy : vy - vx; });
     const tot = L.reduce((t, r) => ({ c: t.c + r.clicks, i: t.i + r.impressions }), { c: 0, i: 0 });
-    return { window: 'The most recent 28-day Search Console window ingested (the top query and page combinations only, not every query).', brand_terms: terms, total_matches: L.length, total_clicks: tot.c, total_impressions: tot.i, rows: L.slice(0, Math.min(30, Math.max(1, +a.limit || 15))) };
+    return { window: 'The most recent 28-day Search Console window ingested (the top query and page combinations only, not every query).', brand_terms: terms, total_matches: L.length, total_clicks: tot.c, total_impressions: tot.i, rows: L.slice(0, Math.min(30, Math.max(1, +a.limit || 10))) };
   }
 
   function findPage(S, raw) {
@@ -269,7 +286,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
     const k = ['lcp', 'inp', 'cls', 'sessions', 'lighthouse_performance'].includes(a.sort_by) ? a.sort_by : 'lcp', key = { lcp: 'lcp_seconds', inp: 'inp_ms', cls: 'cls', sessions: 'sessions', lighthouse_performance: 'lighthouse_performance' }[k], asc = k === 'lighthouse_performance';
     rows.sort((x, y) => { const vx = x[key], vy = y[key]; if (vx == null || vy == null) return (vx == null) - (vy == null); return asc ? vx - vy : vy - vx; });
     return { device: dev === 'm' ? 'mobile' : 'desktop', thresholds: 'Good: LCP <= 2.5 s, INP <= 200 ms, CLS <= 0.1. Poor: LCP > 4 s, INP > 500 ms or CLS > 0.25. Otherwise needs improvement. Pages with the "site-wide" source have too little traffic for their own field data.',
-      page_counts_by_status: counts, site_wide_field_data: site, total_rows: rows.length, rows: rows.slice(0, Math.min(25, Math.max(1, +a.limit || 15))) };
+      page_counts_by_status: counts, site_wide_field_data: site, total_rows: rows.length, rows: rows.slice(0, Math.min(25, Math.max(1, +a.limit || 10))) };
   }
 
   const SEV = { Critical: 0, High: 1, Warning: 2, Medium: 2, Low: 3, Info: 4 };
@@ -282,7 +299,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
       for (const k of Object.keys(AUDIT_WEIGHTS)) { const v = pages.map((p) => (p.chk && p.chk[k] != null ? p.chk[k] * 100 : null)).filter((x) => x != null); comp[k] = v.length ? rnd(v.reduce((s, z) => s + z, 0) / v.length, 1) : null; }
       sc.sort((x, y) => x.s - y.s);
       out.scores = { pages_scored: sc.length, pages_without_score: pages.length - sc.length, mean: rnd(sc.length ? sc.reduce((s, x) => s + x.s, 0) / sc.length : null, 1), median: rnd(median(sc.map((x) => x.s)), 1), threshold: AUDIT_THRESHOLD, pages_below_threshold: sc.filter((x) => x.s < AUDIT_THRESHOLD).length, component_average_0_to_100: comp,
-        lowest_pages: sc.slice(0, Math.min(15, Math.max(1, +a.limit || 10))).map(({ p, s }) => { const w = Object.keys(AUDIT_WEIGHTS).filter((k) => p.chk && p.chk[k] != null).sort((x, y) => p.chk[x] - p.chk[y])[0]; return { path: p.url, score: rnd(s, 1), weakest_component: w || null, weakest_component_score: w ? rnd(p.chk[w] * 100, 1) : null }; }) };
+        lowest_pages: sc.slice(0, Math.min(15, Math.max(1, +a.limit || 8))).map(({ p, s }) => { const w = Object.keys(AUDIT_WEIGHTS).filter((k) => p.chk && p.chk[k] != null).sort((x, y) => p.chk[x] - p.chk[y])[0]; return { path: p.url, score: rnd(s, 1), weakest_component: w || null, weakest_component_score: w ? rnd(p.chk[w] * 100, 1) : null }; }) };
     }
     if (want !== 'scores') {
       const st = String(a.status || 'unresolved').toLowerCase(), paths = new Set(pages.map((p) => p.url)), all = (L.issues || []).filter((x) => (!a.group && !a.path_contains) || paths.has(x.url));
@@ -290,13 +307,13 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
       const top = Object.entries(cnt((x) => x.type)).sort((x, y) => y[1] - x[1]).slice(0, 12).map(([type, n]) => ({ type, count: n }));
       const rows = all.filter((x) => (st === 'all' || (st === 'unresolved' ? x.status !== 'Resolved' : String(x.status).toLowerCase() === st)) && (!a.severity || String(x.sev).toLowerCase() === String(a.severity).toLowerCase()) && has(x.type, a.issue_type) && has(x.url, a.path_contains));
       rows.sort((x, y) => (SEV[x.sev] ?? 9) - (SEV[y.sev] ?? 9) || (x.last < y.last ? 1 : -1));
-      out.issues = { total_in_log: all.length, by_status: cnt((x) => x.status), by_severity: cnt((x) => x.sev), most_common_types: top, filter_used: { status: st, severity: a.severity || 'any' }, matching: rows.length, rows: rows.slice(0, Math.min(25, Math.max(1, +a.limit || 12))).map(issueRow) };
+      out.issues = { total_in_log: all.length, by_status: cnt((x) => x.status), by_severity: cnt((x) => x.sev), most_common_types: top, filter_used: { status: st, severity: a.severity || 'any' }, matching: rows.length, rows: rows.slice(0, Math.min(25, Math.max(1, +a.limit || 8))).map(issueRow) };
     }
     return out;
   }
 
   async function toolPaid(a, S) {
-    const p = period(a, S), td = today(), back = Math.min(2600, dayDiff(p.from, td) + 2), feed = await getPaid(back);
+    const p = period(a, S), td = today(), back = Math.min(2600, dayDiff(p.from, td) + 2), feed = await paidCached(back);
     const rows = (feed.rows || []).filter((r) => r.date >= p.from && r.date <= p.to && (!a.platform || r.platform === a.platform) && has(r.account, a.account) && has(r.campaign, a.campaign));
     if (!rows.length) return { period: { from: p.from, to: p.to }, rows: [], note: 'No paid-advertising rows were recorded for this range and filter. Paid data comes from Meta, Google Ads (via a Sheet) and LinkedIn when they are connected.' };
     const g = ['platform', 'account', 'campaign', 'month', 'type'].includes(a.group_by) ? a.group_by : 'platform', keyOf = { platform: (r) => r.platform, account: (r) => r.account, campaign: (r) => r.platform + ' / ' + r.campaign, month: (r) => r.date.slice(0, 7), type: (r) => r.type || '(none)' }[g];
@@ -304,7 +321,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
     for (const r of rows) { const cur = r.currency || '?', key = cur + '\u0000' + keyOf(r), o = by.get(key) || Object.assign(blank(), { group: keyOf(r), currency: cur }); o.spend += r.spend || 0; o.impressions += r.impressions || 0; o.clicks += r.clicks || 0; o.conversions += r.conversions || 0; o.leads += r.lead_form_submissions || 0; o.landing_page_views += r.landing_page_views || 0; by.set(key, o); }
     const fin = (o) => ({ ...o, spend: rnd(o.spend), ctr_pct: rnd(div(o.clicks, o.impressions, 100)), cpc: rnd(div(o.spend, o.clicks)), cost_per_conversion: rnd(div(o.spend, o.conversions)), cost_per_lead: rnd(div(o.spend, o.leads)) });
     const totals = new Map(); for (const o of by.values()) { const t = totals.get(o.currency) || Object.assign(blank(), { currency: o.currency }); for (const k of Object.keys(blank())) t[k] += o[k]; totals.set(o.currency, t); }
-    const list = [...by.values()].sort((x, y) => (g === 'month' ? (x.group < y.group ? -1 : 1) : y.spend - x.spend)).slice(0, Math.min(30, Math.max(1, +a.limit || 15))).map(fin);
+    const list = [...by.values()].sort((x, y) => (g === 'month' ? (x.group < y.group ? -1 : 1) : y.spend - x.spend)).slice(0, Math.min(30, Math.max(1, +a.limit || 10))).map(fin);
     const pay = (feed.payments || []).filter((x) => x.date >= p.from && x.date <= p.to && (!a.platform || x.platform === a.platform)).slice(-8);
     return { period: { from: p.from, to: p.to }, grouped_by: g, note: 'Money is never added across currencies: each currency has its own totals. conversions and leads are as reported by each ad platform.', totals_by_currency: [...totals.values()].map(fin), rows: list, funds_added_in_range: pay };
   }
@@ -315,7 +332,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
     const sources = Object.entries(ls).map(([k, v]) => ({ source: k, last_success: v, hours_ago: age(v) }));
     const up = (n) => kpiOf(dailyRows(S, addDays(td, -n), addDays(td, -1))).uptime_pct;
     const bad = dailyRows(S, addDays(td, -30), addDays(td, -1)).filter((r) => r.upOk != null && r.upOk < 100).sort((x, y) => x.upOk - y.upOk).slice(0, 10).map((r) => ({ date: r.date, uptime_pct: rnd(r.upOk, 2) }));
-    const ssl = toYmd(L.ssl); let paid = null; try { const f = await getPaid(60), ds = (f.rows || []).map((r) => r.date).sort(); paid = ds.length ? { latest_row_date: ds[ds.length - 1], platforms: [...new Set(f.rows.map((r) => r.platform))], currencies: [...new Set(f.rows.map((r) => r.currency).filter(Boolean))] } : { latest_row_date: null }; } catch { paid = { error: 'paid feed unavailable' }; }
+    const ssl = toYmd(L.ssl); let paid = null; try { const f = await paidCached(60), ds = (f.rows || []).map((r) => r.date).sort(); paid = ds.length ? { latest_row_date: ds[ds.length - 1], platforms: [...new Set(f.rows.map((r) => r.platform))], currencies: [...new Set(f.rows.map((r) => r.currency).filter(Boolean))] } : { latest_row_date: null }; } catch { paid = { error: 'paid feed unavailable' }; }
     return { today: td, site: S.site, data_built_at: S.generatedAt, background_refresh: sources, daily_data: { first_day: days[0] || null, last_day: days[days.length - 1] || null, days_stored: days.length, last_day_with_ga4_sessions: last((d) => d.sessions != null), last_day_with_search_console: last((d) => d.clicks != null), last_day_with_uptime: last((d) => d.upOk != null) },
       page_and_query_data: { pages: S.counts && S.counts.pages, queries_in_latest_window: S.counts && S.counts.queries, issues_in_log: S.counts && S.counts.issues, note: 'Page and query figures cover the latest 28-day window.' },
       uptime_pct: { last_7_days: rnd(up(7)), last_30_days: rnd(up(30)), last_90_days: rnd(up(90)) }, days_below_100_pct_in_last_30: bad,
@@ -327,6 +344,11 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
 
   /* ---------- tools added for the pages of the dashboard that came after the first version ---------- */
   const defs = () => dashboardDefs(dashboardHtml || DASHBOARD_HTML);
+  const paidDays = (n) => [60, 120, 400, 2600].find((x) => x >= n) || 2600;   // a few fixed window sizes so different questions share one read
+  const paidCached = (n) => memo('paid|' + paidDays(n), () => getPaid(paidDays(n)));
+  const speedCached = (p) => memo('speed|' + (p || ''), () => getSpeed(p));
+  const checklistCached = () => memo('checklist', () => getChecklist());
+  const reportCached = (r, from, to) => memo('report|' + [r, from, to].join('|'), () => getReport(r, from, to));
   const lim = (a, dflt, max) => Math.min(max, Math.max(1, Math.round(+a.limit) || dflt));
   const grp = (p, a) => (!a.group || String(p.group).toLowerCase() === String(a.group).toLowerCase()) && has(p.url, a.path_contains);
   const withTimeout = (p, ms, what) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(err(504, what + ' took too long. Try a shorter date range.')), ms); t.unref(); })]).finally(() => clearTimeout(t)); };
@@ -349,13 +371,13 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
     return { note: 'Readiness scores from the crawler (0 to 100), not rankings and not proof that an AI tool quotes the site. AEO = can an answer be lifted from the page; GEO = does the page give AI tools clear, trustworthy facts. n/a (null) = the page was not crawled for this.',
       pass_threshold: AUDIT_THRESHOLD, pages_in_filter: all.length, pages_scored: sc.length, mean_aeo: mean('aeo'), mean_geo: mean('geo'), share_of_pages_passing_aeo_pct: share('aeo'), share_of_pages_passing_geo_pct: share('geo'),
       most_common_gaps: { aeo: common('aeo'), geo: common('geo') }, site_wide_checks: { 'AI crawlers allowed in robots.txt': site(/ai crawlers/i), 'llms.txt file present': site(/llms\.txt/i) },
-      sorted_by: key + (desc ? ' highest first' : ' lowest first'), matching_rows: rows.length, rows: rows.slice(0, lim(a, 12, 25)) };
+      sorted_by: key + (desc ? ' highest first' : ' lowest first'), matching_rows: rows.length, rows: rows.slice(0, lim(a, 8, 25)) };
   }
 
   // SEO checklist: the parameters live in the dashboard page; the server only stores what people ticked or noted (collection seo_checklist)
   async function toolChecklist(a) {
     if (!getChecklist) return { error: 'The SEO checklist is not available on this server.' };
-    const D = defs(), ckl = D.ckl, cats = Object.fromEntries(D.ckcat), saved = ((await getChecklist()) || {}).items || [];
+    const D = defs(), ckl = D.ckl, cats = Object.fromEntries(D.ckcat), saved = ((await checklistCached()) || {}).items || [];
     const SITE = '__site__', byPage = new Map(); for (const r of saved) { if (!r.page || r.item === '_page') continue; (byPage.get(r.page) || byPage.set(r.page, new Map()).get(r.page)).set(r.item, r); }
     const cat = (c) => cats[c] || c, text = (id) => (ckl.find((x) => x.id === id) || {}).t || '(parameter ' + id + ')';
     const catOk = (it) => !a.category || String(it.c).toLowerCase() === String(a.category).toLowerCase() || has(cat(it.c), a.category);
@@ -370,7 +392,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
       });
       const count = {}; for (const r of rows) count[r.status] = (count[r.status] || 0) + 1;
       const shown = rows.filter((r) => want === 'all' || r.status === want);
-      return { note, page: pg, page_has_saved_ticks: pageRecs.size > 0, counts_by_status: count, status_filter: want, matching: shown.length, rows: shown.slice(0, lim(a, 25, 40)) };
+      return { note, page: pg, page_has_saved_ticks: pageRecs.size > 0, counts_by_status: count, status_filter: want, matching: shown.length, rows: shown.slice(0, lim(a, 20, 40)) };
     }
     const manualSite = ckl.filter((it) => it.s === 's' && !it.r), siteRecs = byPage.get(SITE) || new Map();
     const perCat = D.ckcat.filter(([c]) => catOk({ c })).map(([c, name]) => { const items = ckl.filter((x) => x.c === c), sw = items.filter((x) => x.s === 's'), man = sw.filter((x) => !x.r);
@@ -408,7 +430,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
     const items = (C.pages || []).filter((p) => has(p.path, a.path_contains) && (p.sessions || 0) >= minS).map((p) => ({ p, row: { path: p.path, ...clBase(p) } }));
     items.sort((x, y) => { const vx = f(x.p), vy = f(y.p); if (vx == null || vy == null) return (vx == null) - (vy == null); return asc ? vx - vy : vy - vx; });
     const rows = items.map((i) => i.row);
-    return { ...meta, window: 'last 3 days, newest page rows', sorted_by: key, min_sessions: minS, matching: rows.length, rows: rows.slice(0, lim(a, 12, 25)) };
+    return { ...meta, window: 'last 3 days, newest page rows', sorted_by: key, min_sessions: minS, matching: rows.length, rows: rows.slice(0, lim(a, 8, 25)) };
   }
 
   // Per-page speed issues: the failing Lighthouse audits (lighthouse_audits), the same list the Core Web Vitals page shows when you open a page
@@ -417,15 +439,15 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
     const dev = a.device === 'desktop' ? 'desktop' : 'mobile';
     if (a.path) {
       let pg = String(a.path).trim(); try { if (/^https?:\/\//i.test(pg)) pg = new URL(pg).pathname; } catch { /* keep */ } if (pg[0] !== '/') pg = '/' + pg;
-      let docs = await getSpeed(pg); if (!docs.length && pg.length > 1) docs = await getSpeed(pg.replace(/\/+$/, ''));
+      let docs = await speedCached(pg); if (!docs.length && pg.length > 1) docs = await speedCached(pg.replace(/\/+$/, ''));
       if (!docs.length) return { error: 'No speed audit is stored for ' + pg + ' yet (the weekly deep run, or the page test in the dashboard, creates it).' };
       return { page: pg, note: 'Failing or weak Lighthouse audits (lab test, not real users), biggest time savings first. kind says which part of the site code it points at.', devices: docs.filter((d) => !a.device || d.strategy === dev).map((d) => ({ device: d.strategy, tested_at: d.runAt, performance: d.performance, seo: d.seo, lcp_ms: rnd(d.lcpMs, 0), cls: rnd(d.cls, 3), tbt_ms: rnd(d.tbtMs, 0), fcp_ms: rnd(d.fcpMs, 0),
         lcp_element: (d.lcpElement || []).slice(0, 1).map((x) => x.what), lcp_phases: d.lcpPhases || [], issues_total: (d.audits || []).length,
-        issues: (d.audits || []).filter((x) => !a.kind || x.kind === a.kind).slice(0, lim(a, 10, 20)).map((x) => ({ id: x.id, title: trunc(x.title, 110), kind: x.kind, found: x.value || undefined, saves_ms: x.savingsMs, saves_bytes: x.savingsBytes, affects: x.impacts, examples: (x.items || []).slice(0, 2).map((i) => trunc(i.what, 110)) })) })) };
+        issues: (d.audits || []).filter((x) => !a.kind || x.kind === a.kind).slice(0, lim(a, 8, 20)).map((x) => ({ id: x.id, title: trunc(x.title, 110), kind: x.kind, found: x.value || undefined, saves_ms: x.savingsMs, saves_bytes: x.savingsBytes, affects: x.impacts, examples: (x.items || []).slice(0, 2).map((i) => trunc(i.what, 110)) })) })) };
     }
-    const r = await getSpeed(null), pages = Object.entries(r.pages || {}).map(([p, v]) => ({ path: p, ...(v[dev] ? { performance: v[dev].perf, failing_audits: v[dev].bad, audits_listed: v[dev].n, tested_at: v[dev].at } : {}) })).filter((x) => x.audits_listed != null);
+    const r = await speedCached(null), pages = Object.entries(r.pages || {}).map(([p, v]) => ({ path: p, ...(v[dev] ? { performance: v[dev].perf, failing_audits: v[dev].bad, audits_listed: v[dev].n, tested_at: v[dev].at } : {}) })).filter((x) => x.audits_listed != null);
     pages.sort((x, y) => y.failing_audits - x.failing_audits || (x.performance || 0) - (y.performance || 0));
-    return { device: dev, note: 'Lab (Lighthouse) results. failing_audits = audits scoring under 0.5.', pages_with_a_stored_audit: pages.length, most_common_issues_across_pages: (r.common || []).slice(0, 10).map((c) => ({ id: c.id, title: trunc(c.title, 100), kind: c.kind, pages: c.pages })), worst_pages: pages.slice(0, lim(a, 10, 20)) };
+    return { device: dev, note: 'Lab (Lighthouse) results. failing_audits = audits scoring under 0.5.', pages_with_a_stored_audit: pages.length, most_common_issues_across_pages: (r.common || []).slice(0, 10).map((c) => ({ id: c.id, title: trunc(c.title, 100), kind: c.kind, pages: c.pages })), worst_pages: pages.slice(0, lim(a, 8, 20)) };
   }
 
   // Backlinks: only the export bundled with the dashboard page (Ahrefs referring domains + Search Console linked pages). Imports done in a person's own browser stay there.
@@ -439,7 +461,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
     return { note: 'This is the backlink export bundled with the dashboard page, so it is as old as its date. Backlink imports someone made in their own browser are not visible here. Authority is the provider\'s 0-100 domain score.', provider: bl.provider, source_file: bl.file, exported_on: bl.at, referring_domains_listed: top.length,
       dofollow_domains: follow.length, nofollow_domains: top.length - follow.length, flagged_suspicious: suspicious.length, authority_buckets: { '80-100': bucket(80, 100), '50-79': bucket(50, 79), '20-49': bucket(20, 49), '0-19': bucket(0, 19) },
       most_linked_pages: (bl.pages || []).slice(0, 5).map((p) => ({ url: p.url, links: p.links, referring_sites: p.sites })), top_anchor_texts: (bl.anchorRank || []).slice(0, 10), matching: rows.length,
-      rows: rows.slice(0, lim(a, 12, 25)).map((x) => ({ domain: x.domain, authority: x.auth, attr: x.attr, links: x.links, country: x.country, suspicious: !!x.sus })) };
+      rows: rows.slice(0, lim(a, 8, 25)).map((x) => ({ domain: x.domain, authority: x.auth, attr: x.attr, links: x.links, country: x.country, suspicious: !!x.sus })) };
   }
 
   // Medium-wise and ROI report tabs: Lead Desk leads + ERPNext quotations and sales + ad spend (and GA4 by device, geography, landing page). Totals only; money is INR.
@@ -448,7 +470,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
   async function toolReport(a, S) {
     if (!getReport) return { error: 'The medium-wise and ROI reports are not available on this server.' };
     const rep = REPORT_NAMES.includes(a.report) ? a.report : null; if (!rep) return { error: 'report must be one of: ' + REPORT_NAMES.join(', ') + '. medium = the Medium-wise table; roi and funnel = leads to sales by channel; campaign, keyword, creative = ad campaigns; device, landing, geo, time, attrib = web traffic; product, industry = leads by product or industry.' };
-    const p = period(a, S), out = await withTimeout(getReport(rep, p.from, p.to), 70_000, 'The report'); if (out.error) return { report: rep, error: out.error };
+    const p = period(a, S), out = await withTimeout(reportCached(rep, p.from, p.to), 70_000, 'The report'); if (out.error) return { report: rep, error: out.error };
     const rows = out.rows || [], isNum = (v) => typeof v === 'number', dims = rows.length ? Object.keys(rows[0]).filter((k) => k !== 'date' && !isNum(rows[0][k])) : [];
     const gb = a.group_by === 'month' ? 'month' : a.group_by || DIM_DEFAULT[rep];
     if (rows.length && gb !== 'month' && !dims.includes(gb)) return { report: rep, error: 'group_by must be month or one of: ' + dims.join(', ') };
@@ -464,7 +486,7 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
     const total = {}; for (const o of list) for (const k of metrics) total[k] = (total[k] || 0) + (o[k] || 0);
     const unmatched = ((out.sources || {}).erpnext || {}).unmatchedByDay || null, um = unmatched ? Object.entries(unmatched).filter(([d]) => d >= p.from && d <= p.to).reduce((t, [, v]) => ({ orders: t.orders + v[0], value_inr: t.value_inr + v[1] }), { orders: 0, value_inr: 0 }) : null;
     return { report: rep, period: { from: p.from, to: p.to }, currency: out.currency || 'INR', grouped_by: gb, sorted_by: gb === 'month' ? 'month' : sortKey, available_group_by: ['month', ...dims], column_meaning: 'spends = ad spend; leads, valid, rejected, contact, mql, sql, rfq, quotes (qval = quoted value), sales (sval = sales value), lost; impr, clicks, conv = ad delivery; sess, engs, keyev = web sessions, engaged sessions, key events. Columns for numbers a source cannot fill are absent.',
-      totals: fin(total), groups: list.length, rows: list.slice(0, lim(a, 12, 25)).map(fin), erpnext_orders_not_linked_to_a_lead: um && um.orders ? um : undefined, sources: out.sources ? Object.fromEntries(Object.entries(out.sources).map(([k, v]) => [k, typeof v === 'object' && v ? { rows_or_leads: v.leads ?? undefined, connected: v.connected, updated_at: v.at, error: v.error || undefined } : v])) : undefined, notes: (out.notes || []).slice(0, 4).map((n) => trunc(n, 300)) };
+      totals: fin(total), groups: list.length, rows: list.slice(0, lim(a, 10, 25)).map(fin), erpnext_orders_not_linked_to_a_lead: um && um.orders ? um : undefined, sources: out.sources ? Object.fromEntries(Object.entries(out.sources).map(([k, v]) => [k, typeof v === 'object' && v ? { rows_or_leads: v.leads ?? undefined, connected: v.connected, updated_at: v.at, error: v.error || undefined } : v])) : undefined, notes: (out.notes || []).slice(0, 4).map((n) => trunc(n, 300)) };
   }
 
   const obj = (properties, required) => ({ type: 'object', properties, ...(required ? { required } : {}) });
@@ -514,9 +536,8 @@ export function createAsk({ getState, getPaid, getChecklist, getSpeed, getReport
     const v = VIEW_NAMES[c.view], pg = typeof c.page === 'string' && /^\/[\w\-./%~]{0,200}$/.test(c.page) ? c.page : '';
     return [v ? 'the "' + v + '" page of the dashboard' : '', pg ? 'the page ' + pg + ' (use page_detail for it when the question is about it)' : ''].filter(Boolean).join(', ');
   }
-  function systemPrompt(u, hint) {
-    return `You are the assistant inside the TRITORC website SEO dashboard. TRITORC makes industrial bolting, torque and tensioning equipment; the website is tritorc.com. You answer questions about the website's SEO and performance: search (Google Search Console), traffic and conversions (GA4), page audits and the issue log, Core Web Vitals and per-page speed issues, AEO and GEO (AI answer readiness) scores, the SEO checklist, Microsoft Clarity visitor behaviour, backlinks, uptime and SSL, paid advertising, and the Medium-wise and ROI reports (leads, quotations and sales from the Lead Desk CRM and ERPNext against ad spend).
-Today is ${today()}.${u.name ? ' The person asking is ' + maskText(u.name) + '.' : ''}
+  // The fixed part comes first and is marked for Anthropic's prompt cache (with the tool list in front of it); what changes per question comes after it.
+  const STATIC_PROMPT = `You are the assistant inside the TRITORC website SEO dashboard. TRITORC makes industrial bolting, torque and tensioning equipment; the website is tritorc.com. You answer questions about the website's SEO and performance: search (Google Search Console), traffic and conversions (GA4), page audits and the issue log, Core Web Vitals and per-page speed issues, AEO and GEO (AI answer readiness) scores, the SEO checklist, Microsoft Clarity visitor behaviour, backlinks, uptime and SSL, paid advertising, and the Medium-wise and ROI reports (leads, quotations and sales from the Lead Desk CRM and ERPNext against ad spend).
 Rules:
 - Use the tools to get facts. Quote numbers exactly as the tools return them (you may round for readability, and say "about"). Never invent numbers, pages, queries or dates. If the tools do not give enough to answer, say what is missing.
 - If the data is missing, empty or old, say so plainly. Check dates: the tools report the period used, the last day with data and when each refresh last ran (site_status). Do not present old data as current.
@@ -526,8 +547,12 @@ Rules:
 - You can only read. You cannot change anything or send anything. When you suggest a fix, the person does it themselves.
 - Phone numbers and e-mail addresses are not available to you.
 - Money in the Medium-wise and ROI reports and in the Lead Desk is in Indian rupees (INR): show large amounts as lakh or crore (for example ₹5.67 Cr) the way Indian staff read them. The financial year runs April to March (2025-26 is April 2025 to March 2026); work out the dates yourself from today's date. The CRM numbers are totals only, never names.
-- The SEO checklist: only manual ticks and notes are stored; parameters with an automatic check are worked out in the browser, so say that when their status is not available. Backlinks come from the export bundled with the dashboard and may be old. If something is not in the tools, say so rather than guessing.${hint ? '\nThe person is currently looking at: ' + hint + '.' : ''}`;
-  }
+- The SEO checklist: only manual ticks and notes are stored; parameters with an automatic check are worked out in the browser, so say that when their status is not available. Backlinks come from the export bundled with the dashboard and may be old. If something is not in the tools, say so rather than guessing.
+- Be quick: call as few tools as you can, and prefer one broad tool call (site_overview, site_status, audit) to several narrow ones. Ask for several tools in the same step when they are independent. As soon as the data arrives, answer; do not call more tools to double-check.`;
+  const dynamicPrompt = (u, hint) => `Today is ${today()}.${u.name ? ' The person asking is ' + maskText(u.name) + '.' : ''}${hint ? '\nThe person is currently looking at: ' + hint + '.' : ''}`;
+  const systemPrompt = (u, hint) => STATIC_PROMPT + '\n' + dynamicPrompt(u, hint);
+  const systemBlocks = (u, hint) => [{ type: 'text', text: STATIC_PROMPT, cache_control: { type: 'ephemeral' } }, { type: 'text', text: dynamicPrompt(u, hint) }];
+  const TOOLS_CACHED = TOOLS.map((t, i) => (i === TOOLS.length - 1 ? { ...t, cache_control: { type: 'ephemeral' } } : t));
 
   let inflight = 0;
   function checkAllowed(u) {
@@ -543,33 +568,52 @@ Rules:
     const msgs = (Array.isArray(body.messages) ? body.messages : []).filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim()).slice(-14).map((m) => ({ role: m.role, content: maskText(m.content.slice(0, 4000)).slice(0, 4000) }));
     if (!msgs.length || msgs[msgs.length - 1].role !== 'user') throw err(400, 'Type a question first');
     checkAllowed(u);
-    const question = trunc(msgs[msgs.length - 1].content, 300), sys = systemPrompt(u, contextHint(body.context)), convo = msgs.slice(), tools = [];
-    let inTok = 0, outTok = 0, answer = '', done = false, ok = false;
+    const question = trunc(msgs[msgs.length - 1].content, 300), sys = systemBlocks(u, contextHint(body.context)), convo = msgs.slice(), tools = [];
+    let inTok = 0, outTok = 0, cacheRead = 0, cacheWrite = 0, answer = '', done = false, ok = false;
+    const timing = { rounds_ms: [], tools_ms: [], state_ms: null };   // where the time went: written to the usage log
     const slot = reserve(u); inflight++;   // no await between the limit check and taking the slot
+    const timings = () => ({ ms: Date.now() - t0, ...timing, tokens_cache_read: cacheRead || undefined, tokens_cache_write: cacheWrite || undefined });
     try {
-      let S; try { S = await getState(); } catch (e) { console.error(new Date().toISOString(), 'ask: could not load the dashboard data:', scrub(e.message)); throw err(503, 'The dashboard data could not be loaded just now (the database is not reachable). Please try again shortly.'); }
+      // the dashboard data loads while the first model call is under way; it is only waited for when a tool needs it
+      const statePromise = Promise.resolve().then(() => getState()); statePromise.catch(() => {});
+      let S = null;
+      const loadState = async () => {
+        if (S) return S; const ts = Date.now();
+        try { S = await statePromise; } catch (e) { console.error(new Date().toISOString(), 'ask: could not load the dashboard data:', scrub(e.message)); throw err(503, 'The dashboard data could not be loaded just now (the database is not reachable). Please try again shortly.'); }
+        timing.state_ms = Date.now() - ts; return S;
+      };
       for (let i = 0; i < MAX_ROUNDS && !done; i++) {
         if (deadline - Date.now() < minLeft) break;
-        let r; try { r = await callApi({ model: settings.model, max_tokens: settings.maxTokens, system: sys, tools: TOOLS, messages: convo }, deadline); }
+        let r; const tr = Date.now();
+        try { r = await callApi({ model: settings.model, max_tokens: settings.maxTokens, system: sys, tools: TOOLS_CACHED, messages: convo }, deadline); }
         catch (e) { if (e.timedOut && i > 0) break; throw e; }   // out of time after some work: say so instead of failing
-        inTok += (r.usage && r.usage.input_tokens) || 0; outTok += (r.usage && r.usage.output_tokens) || 0; convo.push({ role: 'assistant', content: r.content });
+        timing.rounds_ms.push(Date.now() - tr);
+        const us = r.usage || {}; inTok += us.input_tokens || 0; outTok += us.output_tokens || 0; cacheRead += us.cache_read_input_tokens || 0; cacheWrite += us.cache_creation_input_tokens || 0;
+        convo.push({ role: 'assistant', content: r.content });
         const uses = (r.content || []).filter((b) => b.type === 'tool_use');
         if (r.stop_reason !== 'tool_use' || !uses.length) {
           answer = (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
           if (r.stop_reason === 'max_tokens') answer += '\n\n(The answer was cut off because it reached the length limit. Ask for a shorter answer or a narrower question.)';
           done = true; break;
         }
-        const results = [];
-        for (const t of uses) {
-          let out; try { out = maskDeep(await withTimeout(Promise.resolve().then(() => runTool(t.name, t.input && typeof t.input === 'object' ? t.input : {}, S)), Math.max(1000, Math.min(70_000, deadline - Date.now() - 2 * minLeft)), 'The tool')); } catch (e) { out = { error: 'The tool failed: ' + scrub(e.message) }; }
-          tools.push(TOOL_LABEL[t.name] || t.name); results.push({ type: 'tool_result', tool_use_id: t.id, content: fit(out) });
-        }
+        await loadState();
+        // the tools of one step run side by side (at most 4 at a time); results keep their order
+        const results = new Array(uses.length), toolMs = new Array(uses.length); let next = 0;
+        const worker = async () => {
+          for (;;) {
+            const k = next++; if (k >= uses.length) return; const t = uses[k], ts = Date.now(); let out;
+            try { out = compact(maskDeep(await withTimeout(Promise.resolve().then(() => runTool(t.name, t.input && typeof t.input === 'object' ? t.input : {}, S)), Math.max(1000, Math.min(70_000, deadline - Date.now() - 2 * minLeft)), 'The tool'))); } catch (e) { out = { error: 'The tool failed: ' + scrub(e.message) }; }
+            toolMs[k] = Date.now() - ts; results[k] = { type: 'tool_result', tool_use_id: t.id, content: fit(out) };
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(4, uses.length) }, worker));
+        uses.forEach((t, k) => { tools.push(TOOL_LABEL[t.name] || t.name); timing.tools_ms.push({ tool: t.name, ms: toolMs[k] }); });
         convo.push({ role: 'user', content: results });
       }
       if (!done) answer = 'I looked at a lot of data but could not finish within the step or time limit. Please ask a narrower question.';
-      ok = true; log({ user: u.id, role: u.role, kind: 'ask', q: question, tools: [...new Set(tools)], in: inTok, out: outTok, ms: Date.now() - t0, ok: true });
+      ok = true; log({ user: u.id, role: u.role, kind: 'ask', q: question, tools: [...new Set(tools)], in: inTok, out: outTok, ...timings(), ok: true });
       return { answer, tools: [...new Set(tools)], used: usedToday(u), limit: settings.dailyLimit };
-    } catch (e) { log({ user: u.id, role: u.role, kind: 'ask', q: question, ms: Date.now() - t0, ok: false, error: scrub(e.message) }); throw e; }
+    } catch (e) { log({ user: u.id, role: u.role, kind: 'ask', q: question, ...timings(), ok: false, error: scrub(e.message) }); throw e; }
     finally { inflight--; if (!ok) refund(u, slot); }
   }
 

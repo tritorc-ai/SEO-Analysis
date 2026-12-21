@@ -60,6 +60,17 @@ nginx asks the sign-in service (`auth/`) who the person is. For `/api/ask` only,
 - Not sent: the Anthropic key, Mongo credentials, ad-platform tokens, user accounts or passwords.
 - Check Anthropic's current terms for how API data is handled before switching it on.
 
+## Speed
+
+A question is normally two model calls (Claude asks for data, then answers). What keeps it quick:
+
+- **Prompt caching:** the tool list and the fixed part of the system prompt are marked `cache_control: ephemeral`, so repeated questions within about 5 minutes reuse them instead of re-reading them. The parts that change per question (date, name, current page) come after the cached part.
+- **Parallel work:** the dashboard data loads while the first model call is under way, and the tools of one step run side by side (at most 4).
+- **Cached sources:** database reads (paid feed, checklist, speed audits) and the Medium-wise/ROI report feeds are kept for 60 seconds and shared by parallel questions (`ASK_CACHE_MS`, 0 switches it off); failed reads are never kept. The dashboard state is not rebuilt for a question: the API's already-held copy (up to 15 minutes old, refreshed in the background once a minute old, and warmed when the API starts) is used. The page's own checklist and backlink wording is re-read only when the HTML file changes. `site_status` only reads the database; it never calls the Lead Desk, ERPNext or any live uptime check.
+- **Smaller answers:** tool results list fewer rows by default and drop empty fields inside lists; `max_tokens` is 1200. The prompt tells Claude to use as few tools as possible, to ask for independent ones together, and to answer as soon as the data arrives.
+
+Every question writes its timing to `ask-log.jsonl` (admins can read it with `GET /api/ask/log`): `ms` (total), `rounds_ms` (each model call), `tools_ms` (each tool), `state_ms` (waiting for the dashboard data), `in`/`out` tokens and `tokens_cache_read` / `tokens_cache_write`. Remaining time is mostly the model's own latency.
+
 ## Where things are stored on the server
 
 `backend/.ask-data/` (git-ignored; override with `ASK_DATA_DIR`), created with owner-only permissions:
