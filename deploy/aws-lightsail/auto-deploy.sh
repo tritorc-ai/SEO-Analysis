@@ -5,7 +5,8 @@
 #  - backend/ changes:   npm ci + restart tritorc-api; rolled back if the service does not come up
 #  - auth/ changes:      npm ci + restart tritorc-auth; rolled back if the service does not come up
 #  - nginx or other deploy/ changes are NOT applied automatically: they are logged as "manual step needed"
-# Never force-pulls: if the server copy has local edits or the branch was rewritten, it logs and stops.
+# Never force-pulls. Hand edits on the server are kept; if an incoming file also has local edits, or the branch was
+# rewritten, it logs and stops without changing anything.
 set -euo pipefail
 APP=/opt/tritorc
 USER_=tritorc
@@ -25,16 +26,22 @@ OLD="$(as_app git rev-parse HEAD)"
 NEW="$(as_app git rev-parse "origin/$BRANCH")"
 [ "$OLD" = "$NEW" ] && exit 0
 
-if ! as_app git diff --quiet || ! as_app git diff --cached --quiet; then
-  say "local changes in $APP, not deploying ${NEW:0:7} on $BRANCH (resolve by hand)"; exit 0
-fi
 if ! as_app git merge-base --is-ancestor "$OLD" "$NEW"; then
   say "origin/$BRANCH is not a fast-forward of ${OLD:0:7}, not deploying (resolve by hand)"; exit 0
 fi
 
 CHANGED="$(as_app git diff --name-only "$OLD" "$NEW")"
+# Local edits made by hand on the server (e.g. auth/) are kept. If an incoming file also has local edits, nothing
+# is changed and the clash is logged for a person to resolve.
+LOCAL="$(as_app git diff --name-only HEAD)"
+CLASH="$(comm -12 <(echo "$CHANGED" | sort) <(echo "$LOCAL" | sort) || true)"
+if [ -n "$CLASH" ]; then
+  say "not deploying ${NEW:0:7}: local edits on the server clash with incoming changes: $(echo "$CLASH" | tr '\n' ' ')"; exit 0
+fi
 say "deploying ${NEW:0:7} on $BRANCH (was ${OLD:0:7}): $(echo "$CHANGED" | tr '\n' ' ' | cut -c1-300)"
-as_app git merge --ff-only -q "origin/$BRANCH"
+if ! as_app git merge --ff-only -q "origin/$BRANCH" >> "$LOG" 2>&1; then
+  say "git refused the merge, nothing changed (see above)"; exit 0
+fi
 
 restart() { # dir service
   if as_app bash -c "cd $APP/$1 && npm ci --omit=dev --no-audit --no-fund" >> "$LOG" 2>&1 && systemctl restart "$2" && sleep 5 && systemctl is-active --quiet "$2"; then
