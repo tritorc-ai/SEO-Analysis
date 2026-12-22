@@ -1,0 +1,55 @@
+name: Backlink opportunities weekly check
+
+# Every Monday 06:00 IST: refresh Tranco ranks and site status for the "Backlink opportunities" tab, then commit the
+# updated page to the branch the live dashboard runs from. No secrets needed (Tranco and the checked sites are public).
+# The branch comes from the repository variable DASHBOARD_BRANCH (Settings > Secrets and variables > Actions >
+# Variables); without it the default branch is used. Scheduled runs always use this file from the default branch.
+
+on:
+  schedule:
+    - cron: "30 0 * * 1" # 00:30 UTC Monday = 06:00 IST
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Check only, do not commit"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: backlink-weekly
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ vars.DASHBOARD_BRANCH || github.event.repository.default_branch }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Weekly check
+        id: check
+        run: node tools/backlink-opportunities/weekly-check.mjs ${{ inputs.dry_run && '--dry-run' || '' }}
+
+      - name: Commit if anything changed
+        if: ${{ !inputs.dry_run }}
+        env:
+          SUMMARY: ${{ steps.check.outputs.summary }}
+        run: |
+          if git diff --quiet -- dashboard/TRITORC_Website_SEO_Dashboard.html; then
+            echo "No changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dashboard/TRITORC_Website_SEO_Dashboard.html
+          git commit -m "${SUMMARY:-Backlink weekly check}"
+          git push
