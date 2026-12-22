@@ -30,6 +30,7 @@ const DEAD_TITLE = /site unavailable|page not found|not found|404|shut ?down|has
 // States confirmed by a person in a real browser are not overwritten by the robot check.
 const HAND_DEAD = /^Not available/; // e.g. Stack Overflow Jobs: page loads but the service is shut down
 const HAND_BLOCKED = /^Blocked even in a real browser/; // geo or Cloudflare blocks: robot results are meaningless
+const OKS_TO_RESTORE = 2; // good weekly checks in a row before a down site is restored (same reason)
 const FAILS_TO_DOWN = 2; // weekly failures in a row before a live site is marked down (GitHub runs from US servers)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -117,6 +118,11 @@ const changes = [];
     const c = await check(s.url);
     if (c.live || c.blocked) {
       s.fails = 0;
+      if (s.st === "Down") {
+        s.oks = (s.oks || 0) + 1;
+        if (s.oks < OKS_TO_RESTORE) { changes.push(`${s.dom} [${s.cat}]: loaded this week (HTTP ${c.status}), restored if it loads again next week`); return; }
+      }
+      s.oks = 0;
       // back online, or online but blocking robots: keep the note from the full refresh unless it said "down"
       if (/^Site down|^Not reachable|^Not available/.test(s.note || "")) s.note = (c.live ? "Live" : "Blocks automated visits (HTTP " + c.status + ")") + " on weekly check " + TODAY + (c.title ? " - " + c.title : "");
       s.st = s.tier;
@@ -124,6 +130,7 @@ const changes = [];
       if (s.tf == null && (typeof s.tr !== "number" || s.tr > TRANCO_LIMIT)) s.st = "Low traffic";
     } else {
       s.fails = (s.fails || 0) + 1;
+      s.oks = 0;
       if (s.st === "Down" || s.fails >= FAILS_TO_DOWN) { s.st = "Down"; s.note = downNote(c, s.fails); }
       else changes.push(`${s.dom} [${s.cat}]: failed this week (${c.deadTitle ? c.title : c.err || "HTTP " + c.status}), marked down if it fails again`);
     }
@@ -140,10 +147,18 @@ const changes = [];
     const was = r.status;
     if (HAND_DEAD.test(r.check || "") || HAND_BLOCKED.test(r.check || "")) return;
     const c = await check(r.url);
+    const wasDown = /^Not reachable/.test(r.check || "");
+    if ((c.live || c.blocked) && wasDown && (r.oks = (r.oks || 0) + 1) < OKS_TO_RESTORE) {
+      r.fails = 0;
+      changes.push(`${r.name}: loaded this week, restored if it loads again next week`);
+      return;
+    }
+    if (c.live || c.blocked) r.oks = 0;
     if (c.live) { r.fails = 0; r.check = "Live - checked " + TODAY + (c.title ? " - " + c.title : ""); }
     else if (c.blocked) { r.fails = 0; if (!/^Opened in Chrome/.test(r.check || "")) r.check = "Blocks automated visits (HTTP " + c.status + ") - checked " + TODAY; }
     else {
       r.fails = (r.fails || 0) + 1;
+      r.oks = 0;
       const already = /^Not reachable/.test(r.check || "");
       if (already || r.fails >= FAILS_TO_DOWN) r.check = "Not reachable (" + (c.deadTitle ? "page says \"" + c.title.slice(0, 50) + "\"" : c.err || "HTTP " + c.status) + ") - failed " + r.fails + " weekly check(s), last on " + TODAY;
       else changes.push(`${r.name}: failed this week, marked not reachable if it fails again`);
