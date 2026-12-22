@@ -1,0 +1,12 @@
+{
+  "name": "tritorc-backlink-opportunities",
+  "private": true,
+  "description": "Data refresh for the Backlink opportunities dashboard tab (see README.md)",
+  "scripts": {
+    "weekly": "node weekly-check.mjs",
+    "refresh": "node full-refresh.mjs"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  }
+}

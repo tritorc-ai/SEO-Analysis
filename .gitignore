@@ -30,3 +30,6 @@ unreachable_pages_check.csv
 
 # --- Ask Claude: saved API key, settings, usage counts and question log (never commit) ---
 backend/.ask-data/
+
+# --- backlink opportunities: private inputs and outputs (repository is public) ---
+tools/backlink-opportunities/data/
