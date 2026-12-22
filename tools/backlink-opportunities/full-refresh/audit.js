@@ -20,11 +20,13 @@ for (const c of O.cats) {
 }
 // tier counts in cats vs site rows
 const sitesPerCat = {};
-for (const s of O.sites) sitesPerCat[s.cat] = (sitesPerCat[s.cat] || 0) + 1;
+for (const s of O.sites.filter((x) => /^Tier/.test(x.st))) sitesPerCat[s.cat] = (sitesPerCat[s.cat] || 0) + 1;
 for (const c of O.cats) if ((c.a + c.b) !== (sitesPerCat[c.cat] || 0)) add("cat-vs-sites", `${c.cat}: cats A+B=${c.a + c.b}, site rows=${sitesPerCat[c.cat] || 0}`);
 
-// 2. rule check per site
-for (const s of O.sites) {
+// 2. rule check per qualified site (rows marked Down are expected to be down)
+const downRows = O.sites.filter((s) => s.st === "Down");
+for (const s of downRows) if (!/^(Site down|Not available)/.test(s.note || "")) add("down-without-reason", `${s.dom} [${s.cat}]`);
+for (const s of O.sites.filter((x) => /^Tier/.test(x.st))) {
   const id = `${s.dom} [${s.cat}]`;
   if (s.da == null || s.da < 30) add("rule-da", `${id} DA ${s.da}`);
   if (s.rel < 2) add("rule-rel", `${id} relevance ${s.rel}`);
@@ -76,7 +78,7 @@ for (const r of O.routes) {
 }
 // KPI numbers as shown
 const kpi = {
-  qualified: O.sites.length, tierA: O.sites.filter((s) => s.st === "Tier A").length, tierB: O.sites.filter((s) => s.st === "Tier B").length,
+  qualified: O.sites.filter((s) => /^Tier/.test(s.st)).length, down: O.sites.filter((s) => s.st === "Down").length, tierA: O.sites.filter((s) => s.st === "Tier A").length, tierB: O.sites.filter((s) => s.st === "Tier B").length,
   doFirst: O.routes.filter((r) => r.status === "Do first").length, update: O.routes.filter((r) => r.status === "Update existing listing").length,
   contacts: O.routes.filter((r) => r.contact).length + O.sites.filter((s) => s.contact && !/^Self-serve/.test(s.contact)).length,
   uniqueDomains: new Set(O.sites.map((s) => s.dom)).size,

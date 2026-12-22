@@ -25,14 +25,21 @@ const TODAY = new Date().toISOString().slice(0, 10);
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 const BLOCKED = new Set([400, 401, 403, 406, 412, 429, 503, 999]);
 const TRANCO_LIMIT = 200000; // rule: without Majestic data a site must be in Tranco's top 200,000
+// A page can load (HTTP 200) and still be dead: treat these titles as "down".
+const DEAD_TITLE = /site unavailable|page not found|not found|404|shut ?down|has been closed|no longer available|suspended|domain (is )?for sale|parked|coming soon|under construction/i;
+// States confirmed by a person in a real browser are not overwritten by the robot check.
+const HAND_DEAD = /^Not available/; // e.g. Stack Overflow Jobs: page loads but the service is shut down
+const HAND_BLOCKED = /^Blocked even in a real browser/; // geo or Cloudflare blocks: robot results are meaningless
+const FAILS_TO_DOWN = 2; // weekly failures in a row before a live site is marked down (GitHub runs from US servers)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- read the embedded data ----------
 const html = fs.readFileSync(FILE, "utf8");
-const START = "\nconst BL_OPPS=";
-const END = ";\nconst BL_SEED=";
-const i = html.indexOf(START);
-const j = html.indexOf(END, i);
+const sm = html.match(/\r?\nconst BL_OPPS=/);
+const START = sm ? sm[0] : "\nconst BL_OPPS=";
+const i = sm ? sm.index : -1;
+const em = i < 0 ? null : /;\r?\nconst BL_SEED=/.exec(html.slice(i));
+const j = em ? i + em.index : -1;
 if (i < 0 || j < 0) throw new Error("BL_OPPS block not found in " + FILE);
 const O = JSON.parse(html.slice(i + START.length, j));
 
@@ -65,7 +72,9 @@ async function check(url) {
     const r2 = await get(url);
     if (r2.status) r = r2; // second attempt wins when it got any HTTP answer
   }
-  return { ...r, live: r.status >= 200 && r.status < 400, blocked: BLOCKED.has(r.status) };
+  const ok = r.status >= 200 && r.status < 400;
+  const deadTitle = ok && DEAD_TITLE.test(r.title || "");
+  return { ...r, live: ok && !deadTitle, blocked: BLOCKED.has(r.status), deadTitle };
 }
 const tranco = {};
 async function rank(domain) {
@@ -89,7 +98,7 @@ async function pool(items, n, fn) {
   let k = 0;
   await Promise.all(Array.from({ length: n }, async () => { while (k < items.length) { const it = items[k++]; await fn(it); } }));
 }
-const downNote = (c) => "Site down - " + (c.status === 404 ? "submission page not found (HTTP 404); the site may have moved it" : c.err || "HTTP " + c.status) + " - failed 2 checks on " + TODAY + " (weekly check)";
+const downNote = (c, n) => "Site down - " + (c.deadTitle ? "page loads but says \"" + c.title.slice(0, 60) + "\"" : c.status === 404 ? "submission page not found (HTTP 404); the site may have moved it" : c.err || "HTTP " + c.status) + " - failed " + n + " weekly check(s), last on " + TODAY;
 
 // ---------- run ----------
 const changes = [];
@@ -103,17 +112,20 @@ const changes = [];
     const host = hostOf(s.url);
     const t = host ? tranco[registrable(host)] : null;
     if (t) { if (t.rank !== s.tr && !(t.rank == null && s.tr === "Not ranked")) changes.push(`${s.dom}: Tranco ${s.tr} -> ${t.rank ?? "Not ranked"}`); s.tr = t.rank ?? "Not ranked"; s.trend = t.trend; }
-    const c = await check(s.url);
     const was = s.st;
+    if (HAND_DEAD.test(s.note || "") || HAND_BLOCKED.test(s.note || "")) return; // keep what a person confirmed
+    const c = await check(s.url);
     if (c.live || c.blocked) {
+      s.fails = 0;
       // back online, or online but blocking robots: keep the note from the full refresh unless it said "down"
       if (/^Site down|^Not reachable|^Not available/.test(s.note || "")) s.note = (c.live ? "Live" : "Blocks automated visits (HTTP " + c.status + ")") + " on weekly check " + TODAY + (c.title ? " - " + c.title : "");
       s.st = s.tier;
       // Tranco rule applies only when there is no Majestic Trust Flow
       if (s.tf == null && (typeof s.tr !== "number" || s.tr > TRANCO_LIMIT)) s.st = "Low traffic";
     } else {
-      s.st = "Down";
-      s.note = downNote(c);
+      s.fails = (s.fails || 0) + 1;
+      if (s.st === "Down" || s.fails >= FAILS_TO_DOWN) { s.st = "Down"; s.note = downNote(c, s.fails); }
+      else changes.push(`${s.dom} [${s.cat}]: failed this week (${c.deadTitle ? c.title : c.err || "HTTP " + c.status}), marked down if it fails again`);
     }
     if (s.st !== was) changes.push(`${s.dom} [${s.cat}]: ${was} -> ${s.st}`);
   });
@@ -125,11 +137,17 @@ const changes = [];
     const host = hostOf(r.url);
     const t = host ? tranco[registrable(host)] : null;
     if (t) { r.tr = t.rank ?? "Not ranked"; r.trend = t.trend; }
-    const c = await check(r.url);
     const was = r.status;
-    if (c.live) r.check = "Live - checked " + TODAY + (c.title ? " - " + c.title : "");
-    else if (c.blocked) { if (!/^Opened in Chrome/.test(r.check || "")) r.check = "Blocks automated visits (HTTP " + c.status + ") - checked " + TODAY; }
-    else r.check = "Not reachable (" + (c.err || "HTTP " + c.status) + ") - failed 2 checks on " + TODAY;
+    if (HAND_DEAD.test(r.check || "") || HAND_BLOCKED.test(r.check || "")) return;
+    const c = await check(r.url);
+    if (c.live) { r.fails = 0; r.check = "Live - checked " + TODAY + (c.title ? " - " + c.title : ""); }
+    else if (c.blocked) { r.fails = 0; if (!/^Opened in Chrome/.test(r.check || "")) r.check = "Blocks automated visits (HTTP " + c.status + ") - checked " + TODAY; }
+    else {
+      r.fails = (r.fails || 0) + 1;
+      const already = /^Not reachable/.test(r.check || "");
+      if (already || r.fails >= FAILS_TO_DOWN) r.check = "Not reachable (" + (c.deadTitle ? "page says \"" + c.title.slice(0, 50) + "\"" : c.err || "HTTP " + c.status) + ") - failed " + r.fails + " weekly check(s), last on " + TODAY;
+      else changes.push(`${r.name}: failed this week, marked not reachable if it fails again`);
+    }
     r.status = /^Yes/.test(r.exist || "") ? "Update existing listing" : /^Not reachable/.test(r.check) ? "Check - site not reachable" : prio[r.pri] || "Later";
     if (r.status !== was) changes.push(`${r.name}: ${was} -> ${r.status}`);
   });

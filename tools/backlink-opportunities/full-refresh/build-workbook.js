@@ -33,7 +33,7 @@ function siteInfo(url, d) {
     if (!v.live && rc && rc.st >= 200 && rc.st < 400) note = "Live on recheck 22-Dec-2026" + (rc.title ? " - " + rc.title : "") + " (first visit failed: " + (v.err || "HTTP " + v.status) + ")";
     if (down) note = (code === 404 ? "Site down - submission page not found (HTTP 404); the site may have moved it" : "Site down - " + (typeof code === "number" ? "HTTP " + code : code)) + " - failed 2 checks on 22-Dec-2026; recheck before use";
     if (v.live) {
-      const articleSrc = /\/articles?\/|\/news\/|detail\.php|\.pdf|\/moving\/|\/blog\//i.test(v.pricingUrl || "") || /^https?:\/\/[^/]+\/[^/]+-[^/]+-[^/]+-/.test(v.pricingUrl || "");
+      const articleSrc = /\/articles?\/|\/news\/|detail\.php|\.pdf|\/moving\/|\/blog\//i.test(v.pricingUrl || "") || /\/[^/?#]*-[^/?#]*-[^/?#]*-[^/?#]*/.test((v.pricingUrl || "").replace(/^https?:\/\/[^/]+/, ""));
       pricing = v.pricing === "Unclear" || (v.pricing === "Paid" && articleSrc) ? "To check" : v.pricing === "Paid" ? "Paid options" : v.pricing;
       details = articleSrc ? null : v.prices && v.prices.length ? "Prices on " + (v.pricingUrl || "the page") + ": " + v.prices.join(", ") + " - may be ad rates or premium tiers; check whether a free listing exists" : v.pricingUrl ? "See " + v.pricingUrl : null;
       const c = [];
@@ -101,7 +101,6 @@ function relevance(cat, url) {
 const metricsFor = (d) => M[d] || M[d.replace(/^www\./, "")] || null;
 // mirror of the Excel status formula
 function status(da, tf, cf, rel, fit, tr, note) {
-  if (note && /^Site down|^Not available/.test(note)) return "Check - page or site down";
   const ratio = tf != null && cf ? tf / cf : null;
   if (fit === "Reject") return "Reject - category";
   if (rel < 2) return "Reject - not relevant";
@@ -110,6 +109,7 @@ function status(da, tf, cf, rel, fit, tr, note) {
   if (tf != null && tf < 15) return "Reject - Trust Flow below 15";
   if (tf == null && tr === "Not ranked") return "Reject - low traffic (not ranked)";
   if (tf == null && typeof tr === "number" && tr > 200000) return "Reject - low traffic (rank below 200k)";
+  if (note && /^Site down|^Not available/.test(note)) return "Check - page or site down";
   if (fit === "Low" && rel < 3) return "Low priority";
   if (da == null) return "Check DA";
   return ((da >= 40 && fit === "High") || rel >= 3 ? "Tier A" : "Tier B") + (tf != null || tr != null ? "" : " - verify TF");
@@ -366,12 +366,13 @@ for (const cat of cats) {
       cat, fit,
       {
         formula:
-          `IF(OR(LEFT($V${n},9)="Site down",LEFT($V${n},13)="Not available"),"Check - page or site down",IF($T${n}="Reject","Reject - category",IF($L${n}<2,"Reject - not relevant",` +
+          `IF($T${n}="Reject","Reject - category",IF($L${n}<2,"Reject - not relevant",` +
           `IF(AND(ISNUMBER($D${n}),$D${n}<30),"Reject - DA below 30",` +
           `IF(AND(ISNUMBER($G${n}),$G${n}<0.5),"Reject - spam risk (TF/CF below 0.5)",` +
           `IF(AND(ISNUMBER($E${n}),$E${n}<15),"Reject - Trust Flow below 15",` +
           `IF(AND(NOT(ISNUMBER($E${n})),$I${n}="Not ranked"),"Reject - low traffic (not ranked)",` +
           `IF(AND(NOT(ISNUMBER($E${n})),ISNUMBER($I${n}),$I${n}>200000),"Reject - low traffic (rank below 200k)",` +
+          `IF(OR(LEFT($V${n},9)="Site down",LEFT($V${n},13)="Not available"),"Check - page or site down",` +
           `IF(AND($T${n}="Low",$L${n}<3),"Low priority",` +
           `IF(NOT(ISNUMBER($D${n})),"Check DA",` +
           `IF(OR(AND($D${n}>=40,$T${n}="High"),$L${n}>=3),"Tier A","Tier B")&` +
