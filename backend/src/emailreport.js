@@ -2,10 +2,11 @@
 // Figures come from the same calculations Ask Claude uses (ask.js runTool), so they match the dashboard. Setup: SETUP_EMAIL.md.
 // Routes live under /api/ask-report because nginx's "location /api/ask" (a prefix) already adds who is signed in for those paths.
 import { EMAIL_RE, MailError, mailConfig, mailReady, sendMail } from './mailer.js';
+import { reportHtml, reportText, n0, n1 } from './emailhtml.js';
+export { reportHtml };
 
 export const MAX_RECIPIENTS = 20, MAX_NOW = 10, SEND_HOUR = 10;     // 10 am India time
 const RETRY_MS = 60 * 60e3, MAX_TRIES = 6;                            // a failed monthly send is tried again hourly, not every tick (repeated bad sign-ins can lock a mailbox)
-const E = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const err = (status, m) => Object.assign(new Error(m), { status });
 const iso = (d) => d.toISOString().slice(0, 10), shift = (s, n) => iso(new Date(Date.parse(s + 'T00:00:00Z') + n * 864e5));
 const nice = (s, o = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(s + 'T00:00:00Z').toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' });
@@ -20,58 +21,67 @@ export function periodOf(kind, now) {
   return { kind: 'month', from, to, prev: { from: pf, to: at(-1, 0) }, label: nice(from, { month: 'long', year: 'numeric' }), versus: nice(pf, { month: 'long', year: 'numeric' }) };
 }
 
-const n0 = (v) => Math.round(v).toLocaleString('en-IN'), n1 = (v) => (Math.round(v * 10) / 10).toLocaleString('en-IN');
-// key, label, format, kind of change: % = percent, pt = difference in points, pos = difference in rank (lower is better)
-const KPIS = [['sessions', 'Website visits (sessions)', n0, '%'], ['avg_daily_users', 'Average daily users', n0, '%'], ['organic_sessions', 'Visits from organic search', n0, '%'], ['engagement_rate_pct', 'Engagement rate', (v) => n1(v) + '%', 'pt'],
-  ['search_clicks', 'Google search clicks', n0, '%'], ['search_impressions', 'Google search impressions', n0, '%'], ['ctr_pct', 'Click-through rate', (v) => (Math.round(v * 100) / 100) + '%', 'pt'], ['avg_position', 'Average Google position', n1, 'pos'],
-  ['form_submissions', 'Form submissions', n0, '%'], ['quote_requests', 'Quote requests', n0, '%'], ['whatsapp_clicks', 'WhatsApp clicks', n0, '%'], ['phone_clicks', 'Phone clicks', n0, '%'], ['file_downloads', 'Catalogue downloads', n0, '%'], ['uptime_pct', 'Website uptime', (v) => (Math.round(v * 100) / 100) + '%', 'pt']];
+// key, label, format, kind of change, short name when it is also a headline tile: % = percent, pt = difference in points, pos = difference in rank (lower is better)
+const KPIS = [['sessions', 'Website visits (sessions)', n0, '%', 'Website visits'], ['avg_daily_users', 'Average daily users', n0, '%'], ['organic_sessions', 'Visits from organic search', n0, '%'], ['engagement_rate_pct', 'Engagement rate', (v) => n1(v) + '%', 'pt'],
+  ['search_clicks', 'Google search clicks', n0, '%', 'Google clicks'], ['search_impressions', 'Google search impressions', n0, '%'], ['ctr_pct', 'Click-through rate', (v) => (Math.round(v * 100) / 100) + '%', 'pt'], ['avg_position', 'Average Google position', n1, 'pos', 'Google position'],
+  ['form_submissions', 'Form submissions', n0, '%', 'Form submissions'], ['quote_requests', 'Quote requests', n0, '%'], ['whatsapp_clicks', 'WhatsApp clicks', n0, '%'], ['phone_clicks', 'Phone clicks', n0, '%'], ['file_downloads', 'Catalogue downloads', n0, '%'], ['uptime_pct', 'Website uptime', (v) => (Math.round(v * 100) / 100) + '%', 'pt']];
 
 function changeOf(cur, prev, kind) {
   if (cur == null || prev == null || (kind === '%' && !prev)) return null;
-  const d = kind === '%' ? ((cur - prev) / prev) * 100 : cur - prev, r = Math.round(d * 10) / 10;
+  const d = kind === '%' ? ((cur - prev) / prev) * 100 : cur - prev, q = kind === 'pt' && Math.abs(d) < 1 ? 100 : 10, r = Math.round(d * q) / q;
   if (!r) return { good: null, text: 'no change' };
-  return { good: kind === 'pos' ? r < 0 : r > 0, text: (r > 0 ? '▲ ' : '▼ ') + Math.abs(r) + (kind === '%' ? '%' : kind === 'pt' ? ' points' : ' places') };
+  return { good: kind === 'pos' ? r < 0 : r > 0, text: kind === 'pos' ? Math.abs(r) + (Math.abs(r) === 1 ? ' place ' : ' places ') + (r < 0 ? 'better' : 'worse') : (r > 0 ? '▲ ' : '▼ ') + Math.abs(r).toLocaleString('en-IN') + (kind === '%' ? '%' : ' points') };
 }
 
-/** Everything the email shows, as plain data. */
+/** Everything the email shows, as plain data. A source that is missing or fails only leaves out its own section. */
 export async function reportData(state, runTool, p) {
-  const [cur, prev, queries, pages, cwv, audit, critical] = await Promise.all([
-    runTool('site_overview', { from: p.from, to: p.to }, state), runTool('site_overview', { from: p.prev.from, to: p.prev.to }, state),
-    runTool('queries', { brand: 'exclude', limit: 5 }, state), runTool('pages', { limit: 5 }, state), runTool('core_web_vitals', { device: 'mobile' }, state),
-    runTool('audit', { show: 'both', limit: 1 }, state), runTool('audit', { show: 'issues', severity: 'Critical', limit: 5 }, state)]);
-  const kpis = KPIS.filter(([k]) => cur.current[k] != null).map(([k, label, f, kind]) => ({ label, value: f(cur.current[k]), change: changeOf(cur.current[k], prev.current[k], kind) }));
+  const opt = async (name, args) => { try { const r = await runTool(name, args, state); return r && !r.error ? r : {}; } catch { return {}; } }, range = { from: p.from, to: p.to };
+  const [cur, prev, queries, chances, pages, falling, cwv, audit, critical, trend, paid, clSite, clPages, ai, status] = await Promise.all([
+    runTool('site_overview', range, state), runTool('site_overview', { from: p.prev.from, to: p.prev.to }, state),
+    opt('queries', { brand: 'exclude', limit: 8 }), opt('queries', { brand: 'exclude', min_position: 8, max_position: 20, sort_by: 'impressions', limit: 5 }), opt('pages', { limit: 8 }), opt('pages', { sort_by: 'clicks_change', order: 'asc', limit: 5 }),
+    opt('core_web_vitals', { device: 'mobile', limit: 1 }), opt('audit', { show: 'both', limit: 1 }), opt('audit', { show: 'issues', severity: 'Critical', limit: 3 }), opt('trend', { metric: 'sessions', group_by: 'week', ...range }),
+    opt('paid_summary', { ...range, group_by: 'platform' }), opt('clarity', { view: 'site' }), opt('clarity', { view: 'pages', sort_by: 'dead_clicks', limit: 1 }), opt('aeo_geo', { limit: 1 }), opt('site_status', {})]);
+  const kpis = KPIS.filter(([k]) => cur.current[k] != null).map(([key, label, f, kind, short]) => ({ key, label, short, value: f(cur.current[key]), before: prev.current[key] == null ? '-' : f(prev.current[key]), change: changeOf(cur.current[key], prev.current[key], kind) }));
   const daily = state.live.daily || {}, days = Object.keys(daily).sort(), lastOf = (f) => days.filter((d) => daily[d][f] != null).pop() || null, notes = [];
   for (const [f, name] of [['sessions', 'Google Analytics'], ['clicks', 'Google Search Console']]) { const l = lastOf(f); if (!l || l < p.to) notes.push(name + (l ? ' data runs up to ' + nice(l) + ', so the end of this period is not complete yet.' : ' has no data yet.')); }
   const first = days[0]; if (first && first > p.prev.from) notes.push('Data starts on ' + nice(first) + ', so the comparison period is not complete.');
-  return { period: p, kpis, notes, hasData: kpis.length > 0,
-    channels: cur.sessions_by_channel.slice(0, 6), queries: (queries.rows || []).filter((r) => r.clicks > 0), pages: (pages.rows || []).filter((r) => r.clicks > 0),
-    speed: { ...cwv.page_counts_by_status, site: cwv.site_wide_field_data }, audit: audit.scores || {}, issues: { open: audit.issues ? audit.issues.matching : 0, critical: critical.issues ? critical.issues.matching : 0, rows: critical.issues ? critical.issues.rows : [] } };
-}
 
-export function reportHtml(d, dashboardUrl) {
-  const c = 'padding:7px 8px;border-bottom:1px solid #e5e7eb;font-size:13px;', r = c + 'text-align:right;white-space:nowrap;', table = (rows) => '<table role="presentation" style="width:100%;border-collapse:collapse">' + rows + '</table>';
-  const h = (t, s) => '<h3 style="margin:24px 0 6px;font-size:14px;color:#111827">' + E(t) + (s ? ' <span style="font-weight:400;color:#6b7280;font-size:12px">' + E(s) + '</span>' : '') + '</h3>';
-  const th = (...x) => '<tr>' + x.map((t, i) => '<td style="' + (i ? r : c) + 'color:#6b7280;font-size:11px">' + E(t) + '</td>').join('') + '</tr>';
-  const chg = (x) => (x ? '<span style="color:' + (x.good == null ? '#6b7280' : x.good ? '#15803d' : '#b91c1c') + '">' + E(x.text) + '</span>' : '<span style="color:#6b7280">no comparison</span>');
-  const list = (title, sub, head, rows) => (rows.length ? h(title, sub) + table(th(...head) + rows.map((x) => '<tr>' + x.map((v, i) => '<td style="' + (i ? r : c + 'word-break:break-word;') + '">' + E(v) + '</td>').join('') + '</tr>').join('')) : '');
-  const sp = d.speed, own = sp.good + sp.needs_improvement + sp.poor;
-  const facts = [
-    ...(own ? ['Mobile speed (Core Web Vitals): ' + sp.good + ' pages good, ' + sp.needs_improvement + ' need improvement, ' + sp.poor + ' poor.'] : sp.site ? ['Mobile speed (Core Web Vitals), whole site: ' + String(sp.site.status).replace(/_/g, ' ') + '.'] : []),
-    ...(d.audit.mean != null ? ['On-page SEO score: ' + d.audit.mean + ' out of 100 on average across ' + n0(d.audit.pages_scored) + ' pages; ' + n0(d.audit.pages_below_threshold) + ' pages are below ' + d.audit.threshold + '.'] : []),
-    n0(d.issues.open) + ' SEO issues are open, ' + n0(d.issues.critical) + ' of them critical.'];
-  return '<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#f3f4f6;font-family:Arial,Helvetica,sans-serif;color:#111827"><div style="max-width:640px;margin:0 auto;padding:20px"><div style="background:#fff;border-radius:10px;padding:22px">'
-    + '<h2 style="margin:0 0 2px;font-size:18px">TRITORC · Website SEO report</h2><div style="color:#6b7280;font-size:13px">' + E(d.period.label) + ' · compared with ' + E(d.period.versus) + '</div>'
-    + h('At a glance') + (d.kpis.length ? table(d.kpis.map((k) => '<tr><td style="' + c + 'color:#374151">' + E(k.label) + '</td><td style="' + r + 'font-weight:600">' + E(k.value) + '</td><td style="' + r + '">' + chg(k.change) + '</td></tr>').join('')) : '<p style="font-size:13px">No traffic or search data was recorded for this period.</p>')
-    + d.notes.map((t) => '<p style="margin:8px 0 0;font-size:12px;color:#92400e">' + E(t) + '</p>').join('')
-    + list('Where visits came from', '', ['Channel', 'Sessions'], d.channels.map((x) => [x.channel, n0(x.sessions)]))
-    + list('Top search terms', 'without the TRITORC name, latest 28 days', ['Search term', 'Clicks', 'Position'], d.queries.map((x) => [x.query, n0(x.clicks), x.avg_position == null ? '-' : n1(x.avg_position)]))
-    + list('Top pages from Google', 'latest 28 days', ['Page', 'Clicks', 'Impressions'], d.pages.map((x) => [x.path, n0(x.clicks), n0(x.impressions)]))
-    + h('Website health', 'today') + '<ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.6">' + facts.map((t) => '<li>' + E(t) + '</li>').join('') + '</ul>'
-    + list('Critical issues to fix first', '', ['Issue', 'Page'], d.issues.rows.map((x) => [x.type, x.path])).replace(/white-space:nowrap;/g, '')
-    + '<p style="margin:24px 0 0"><a href="' + E(dashboardUrl) + '" style="display:inline-block;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;font-size:13px;padding:10px 18px;border-radius:6px">Open the SEO dashboard</a></p>'
-    + '<div style="margin-top:20px;color:#6b7280;font-size:11px">Sent from the TRITORC SEO dashboard.</div></div></div></body></html>';
+  const weeks = (trend.rows || []).filter((w) => w.value != null && w.days > 0).map((w) => { const a = w.period_start < p.from ? p.from : w.period_start, z = shift(w.period_start, 6) > p.to ? p.to : shift(w.period_start, 6), dm = { day: 'numeric', month: 'short' }; return { label: a === z ? nice(a, dm) : nice(a, dm) + ' to ' + nice(z, dm), perDay: w.value / w.days }; });
+  const channels = (cur.sessions_by_channel || []).slice(0, 6), au = cur.audience_latest_window || {}, share = (t, l) => (l && l.length ? [t + l.slice(0, 4).map((x) => x.name + ' ' + n0(x.share_pct) + '%').join(', ') + '.'] : []);
+  const money = (cu, v) => (v == null ? '-' : (cu && cu !== '?' ? cu + ' ' : '') + v.toLocaleString('en-IN', { maximumFractionDigits: 2 })), names = { google: 'Google Ads', meta: 'Meta (Facebook, Instagram)', linkedin: 'LinkedIn' };
+  const fresh = clSite.site && clSite.site.sessions > 0 && clSite.latest_snapshot_date >= shift(p.to, -3) && !(clSite.hours_since_fetch > 24 * 7), w = fresh && (clPages.rows || [])[0];   // old behaviour data is left out rather than shown as current
+  const losers = (falling.rows || []).filter((r) => r.clicks != null && r.clicks_prev != null && r.clicks_prev - r.clicks >= 5);
+  const issues = { open: audit.issues ? audit.issues.matching : 0, critical: critical.issues ? critical.issues.matching : 0, rows: critical.issues ? critical.issues.rows : [] };
+
+  const health = [], add = (label, text, tone) => health.push({ label, text, tone });
+  const sp = cwv.page_counts_by_status || {}, site = cwv.site_wide_field_data, word = (x) => String(x).replace(/_/g, ' '), sc = audit.scores || {}, up = status.uptime_pct || {}, ssl = status.ssl_certificate;
+  if (site) add('Mobile speed for real visitors, whole site', word(site.status) + (site.lcp_seconds != null ? ' (main content appears in ' + site.lcp_seconds + ' s; good is 2.5 s or less)' : ''), site.status === 'good' ? 'good' : site.status === 'poor' ? 'bad' : 'warn');
+  if (sp.good + sp.needs_improvement + sp.poor > 0) add('Pages with their own speed data', sp.good + ' good, ' + sp.needs_improvement + ' need improvement, ' + sp.poor + ' poor', sp.poor ? 'warn' : 'good');
+  if (sc.mean != null) add('On-page SEO score', sc.mean + ' out of 100 on average; ' + n0(sc.pages_below_threshold) + ' of ' + n0(sc.pages_scored) + ' pages are below ' + sc.threshold, sc.mean >= sc.threshold ? 'good' : 'warn');
+  if (audit.issues) add('Open SEO issues', n0(issues.open) + ', of which ' + n0(issues.critical) + ' critical', issues.critical ? 'bad' : issues.open ? 'warn' : 'good');
+  if (ai.mean_aeo != null && ai.mean_geo != null) add('Ready for AI answers (ChatGPT, Google AI)', 'answers ' + n0(ai.mean_aeo) + ', trust facts ' + n0(ai.mean_geo) + ' out of 100 (pass is ' + ai.pass_threshold + ')', Math.min(ai.mean_aeo, ai.mean_geo) >= ai.pass_threshold ? 'good' : 'warn');
+  if (up.last_30_days != null) add('Uptime, last 30 days', up.last_30_days + '%', up.last_30_days >= 99.9 ? 'good' : 'warn');
+  if (ssl) add('Security certificate', ssl.days_left < 0 ? 'expired on ' + nice(ssl.expires) : 'valid until ' + nice(ssl.expires) + ' (' + ssl.days_left + ' days)', ssl.days_left <= 7 ? 'bad' : ssl.days_left <= 21 ? 'warn' : 'good');
+
+  // plain sentences, each built only from a number shown further down
+  const K = Object.fromEntries(kpis.map((k) => [k.key, k])), summary = [], pct = (k) => k.change.text.replace(/^[▲▼] /, ''), moved = (k) => (!k.change ? '' : k.change.good == null ? ', the same as before' : (k.change.good ? ', up ' : ', down ') + pct(k) + ' on ' + p.versus);
+  if (K.sessions) summary.push('The website had ' + K.sessions.value + ' visits' + moved(K.sessions) + '.');
+  if (K.search_clicks) summary.push('Google search brought ' + K.search_clicks.value + ' clicks' + moved(K.search_clicks) + (K.avg_position ? '. The average position is ' + K.avg_position.value + (K.avg_position.change && K.avg_position.change.good != null ? ' (' + K.avg_position.change.text + ')' : '') : '') + '.');
+  if (K.form_submissions) summary.push('Visitors sent ' + K.form_submissions.value + ' forms' + moved(K.form_submissions) + '.');
+  if (channels[0] && K.sessions) summary.push(channels[0].channel + ' was the biggest source of visits, with ' + n0(channels[0].sessions) + '.');
+  if (issues.critical) summary.push('Needs attention: ' + n0(issues.critical) + ' critical SEO ' + (issues.critical === 1 ? 'issue is' : 'issues are') + ' open.');
+
+  const actions = issues.rows.map((x) => ({ title: 'Fix: ' + x.type, where: x.path, how: x.fix || '' }));
+  if (ssl && ssl.days_left <= 21) actions.unshift({ title: ssl.days_left < 0 ? 'Renew the security certificate now' : 'Check that the security certificate renews', where: 'Valid until ' + nice(ssl.expires) });
+  if (losers[0]) actions.push({ title: 'Look into the page that lost the most Google clicks', where: losers[0].path, how: 'From ' + n0(losers[0].clicks_prev) + ' to ' + n0(losers[0].clicks) + ' clicks' + (losers[0].position_prev != null && losers[0].avg_position != null ? '; position ' + n1(losers[0].position_prev) + ' to ' + n1(losers[0].avg_position) : '') + '.' });
+  const c0 = (chances.rows || [])[0]; if (c0) actions.push({ title: 'Improve the page for "' + c0.query + '"', where: c0.top_page, how: 'Shown ' + n0(c0.impressions) + ' times at position ' + n1(c0.avg_position) + ', with ' + n0(c0.clicks) + (c0.clicks === 1 ? ' click.' : ' clicks.') });
+
+  return { period: p, kpis, notes, hasData: kpis.length > 0, summary, weeks, channels, audience: [...share('Devices: ', au.device), ...share('Top countries: ', au.country)],
+    queries: (queries.rows || []).filter((r) => r.clicks > 0), chances: chances.rows || [], pages: (pages.rows || []).filter((r) => r.clicks > 0).map((r) => ({ ...r, change: changeOf(r.clicks, r.clicks_prev, '%') })), losers,
+    paid: (paid.rows || []).map((r) => ({ name: names[r.group] || r.group, spend: money(r.currency, r.spend), clicks: r.clicks, cpc: money(r.currency, r.cpc), conversions: r.conversions })),
+    clarity: fresh ? { date: nice(clSite.latest_snapshot_date), sessions: clSite.site.sessions, rage: clSite.site.rage_clicks_sessions_pct, dead: clSite.site.dead_clicks_sessions_pct, quick: clSite.site.quickbacks_sessions_pct, worst: w && w.dead_clicks_sessions_pct > 0 ? { path: w.path, pct: w.dead_clicks_sessions_pct } : null } : null,
+    issues, health, actions };
 }
-const reportText = (d, url) => ['TRITORC website SEO report: ' + d.period.label, 'Compared with ' + d.period.versus, '', ...d.kpis.map((k) => k.label + ': ' + k.value + (k.change ? ' (' + k.change.text + ')' : '')), '', ...d.notes, 'Open the dashboard: ' + url].join('\n');
 
 export function parseEmails(v, max) {
   const list = [...new Set((Array.isArray(v) ? v : String(v || '').split(/[\s,;]+/)).map((x) => String(x).trim().toLowerCase()).filter(Boolean))];

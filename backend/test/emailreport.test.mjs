@@ -43,9 +43,20 @@ test('periods: last month, year change, India time, 30 days', () => {
 test('figures, direction of change and escaping', async () => {
   const d = await reportData(S, ask.runTool, periodOf('30', NOW)), k = Object.fromEntries(d.kpis.map((x) => [x.label, x]));
   assert.equal(k['Website visits (sessions)'].value, '9,000'); assert.deepEqual(k['Website visits (sessions)'].change, { good: true, text: '▲ 100%' });
-  assert.deepEqual(k['Average Google position'].change, { good: true, text: '▼ 3 places' }); assert.equal(k['WhatsApp clicks'], undefined);
+  assert.deepEqual(k['Average Google position'].change, { good: true, text: '3 places better' }); assert.equal(k['WhatsApp clicks'], undefined);
   assert.ok(d.queries.every((x) => !/tritorc/i.test(x.query))); assert.equal(d.issues.critical, 1);
   d.queries[0].query = '<img src=x onerror=alert(1)>'; const h = reportHtml(d, 'https://seodashboard.tritorc.com'); assert.ok(!h.includes('<img') && h.includes('&lt;img')); assert.ok(!/undefined|NaN|\[object/.test(h));
+});
+test('fuller report: sections, plain summary, and a missing source only drops its own section', async () => {
+  const d = await reportData(S, ask.runTool, periodOf('30', NOW)), h = reportHtml(d, 'https://seodashboard.tritorc.com');
+  assert.match(d.summary[0], /9,000 visits, up 100% on the 30 days before/); assert.equal(d.weeks.length, 5); assert.ok(d.weeks.every((w) => Math.round(w.perDay) === 300));
+  assert.deepEqual(d.losers.map((x) => x.path), ['/products/hydraulic-torque-wrench']); assert.ok(d.actions.some((a) => /Broken internal link/.test(a.title)) && /certificate/.test(d.actions[0].title));
+  for (const t of ['Summary', 'Visits week by week', 'Search terms close to page one', 'Pages that lost clicks', 'How visitors behaved', 'Website health', 'What to do next']) assert.ok(h.includes(t), t);
+  assert.ok(!h.includes('Paid advertising')); assert.ok(!/undefined|NaN|\[object|null/.test(h)); assert.ok(h.length < 100_000);   // Gmail cuts mails off at about 102 KB
+  const paid = { rows: [{ group: 'google', currency: 'INR', spend: 125000.5, clicks: 900, cpc: 138.89, conversions: 12 }] };
+  const h2 = reportHtml(await reportData(S, async (n, a, s) => (n === 'paid_summary' ? paid : ask.runTool(n, a, s)), periodOf('30', NOW)), 'x'); assert.ok(h2.includes('Paid advertising') && h2.includes('INR 1,25,000.5'));
+  const bare = await reportData(S, async (n, a, s) => { if (n !== 'site_overview') throw new Error('down'); return ask.runTool(n, a, s); }, periodOf('30', NOW)); assert.ok(bare.hasData); assert.ok(!/undefined|NaN|null/.test(reportHtml(bare, 'x')));
+  assert.equal((await reportData(S, ask.runTool, periodOf('month', new Date('2027-02-01T05:00:00Z')))).clarity, null);          // old Clarity data is not passed off as current
 });
 test('says so when the period is not complete', async () => { const d = await reportData(S, ask.runTool, periodOf('month', NOW)); assert.ok(d.notes.some((x) => /Data starts on/.test(x))); });
 test('address checks', () => {
