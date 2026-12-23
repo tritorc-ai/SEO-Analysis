@@ -13,6 +13,7 @@ import { handleFixes } from './fixes/api.js';
 import { getAudits, testPage } from './cwvaudit.js';
 import { createAsk } from './ask.js';
 import { createEmailReport } from './emailreport.js';
+import { createClarityDaily } from './claritydaily.js';
 
 let cache = null, cacheAt = 0, building = null, ckIndexed = false;
 async function state() {
@@ -36,6 +37,7 @@ const ask = createAsk({
 
 // The SEO report by email: recipients, send now, and the automatic send on the 1st (see SETUP_EMAIL.md)
 const emailReport = createEmailReport({ getDb, getState: state, runTool: ask.runTool, identity: ask.identity, siteId: cfg.siteId });
+const clarityDaily = createClarityDaily({ getDb });
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
@@ -129,4 +131,4 @@ const server = http.createServer(async (req, res) => {
 // Local: 127.0.0.1 only. Hosted (HOST=0.0.0.0, PORT set by Render): all interfaces, and API_TOKEN is then mandatory.
 const host = process.env.HOST || '127.0.0.1';
 if (host !== '127.0.0.1' && host !== 'localhost' && !cfg.apiToken) { console.error('Refusing to listen on ' + host + ' without API_TOKEN set.'); process.exit(1); }
-server.listen(cfg.port, host, () => { emailReport.start(); log(`TRITORC backend listening on http://${host}:${cfg.port}  (db: ${cfg.dbName})`); if (cfg.mongoUri) state().catch((e) => log('first state build failed: ' + e.message)); });   // warm the cache so the first question or page load is quick
+server.listen(cfg.port, host, () => { emailReport.start(); clarityDaily.start(); log(`TRITORC backend listening on http://${host}:${cfg.port}  (db: ${cfg.dbName})`); if (cfg.mongoUri) state().catch((e) => log('first state build failed: ' + e.message)); });   // warm the cache so the first question or page load is quick

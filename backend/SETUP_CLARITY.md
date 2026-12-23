@@ -22,7 +22,11 @@ Never commit the token; `.env` is git-ignored.
 ```
 npm run ingest -- clarity
 ```
-The job is also part of `live` and `all`, so the scheduled runs keep it current without extra setup.
+The job is also part of `live` and `all`.
+
+**Automatic history:** when `CLARITY_API_TOKEN` is set for the backend service, the backend saves Clarity itself once a day from
+18:00 UTC (11:30 pm IST), retries hourly after a failure, and fills in up to two missed days (`src/claritydaily.js`). On the server,
+put the token in the service's settings file and restart the service. Other tools on the same Clarity project share the 10 calls a day.
 
 ## Limits to know about
 * Clarity allows **10 API calls per project per day** and only reaches back **1 to 3 days**.
