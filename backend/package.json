@@ -8,12 +8,16 @@
                     "start":  "node --env-file=.env src/server.js",
                     "ingest":  "node --env-file=.env src/ingest.js",
                     "start:hosted":  "node src/server.js",
-                    "test":  "node --test test/ask.test.mjs"
+                    "test":  "node --test test/ask.test.mjs test/emailreport.test.mjs"
                 },
     "dependencies":  {
                          "google-auth-library":  "^11.3.3",
-                         "mongodb":  "^7.8.0"
+                         "mongodb":  "^7.8.0",
+                         "nodemailer":  "^11.1.0"
                      },
+    "devDependencies":  {
+                            "smtp-server":  "^3.23.1"
+                        },
     "engines":  {
                     "node":  "\u003e=22"
                 }

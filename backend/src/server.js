@@ -12,6 +12,7 @@ import { inspectIssue, githubConfigured } from './github.js';
 import { handleFixes } from './fixes/api.js';
 import { getAudits, testPage } from './cwvaudit.js';
 import { createAsk } from './ask.js';
+import { createEmailReport } from './emailreport.js';
 
 let cache = null, cacheAt = 0, building = null, ckIndexed = false;
 async function state() {
@@ -33,9 +34,12 @@ const ask = createAsk({
   getReport: async (report, from, to) => (report === 'medium' ? mediumDaily(await getDb(), from, to) : reportDaily(await getDb(), report, from, to))   // Medium-wise and ROI tabs
 });
 
+// The SEO report by email: recipients, send now, and the automatic send on the 1st (see SETUP_EMAIL.md)
+const emailReport = createEmailReport({ getDb, getState: state, runTool: ask.runTool, identity: ask.identity, siteId: cfg.siteId });
+
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Fix-Key');
   res.setHeader('Access-Control-Allow-Private-Network', 'true');
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
@@ -50,6 +54,7 @@ const server = http.createServer(async (req, res) => {
     if (cfg.apiToken && url.pathname.startsWith('/api/') && url.pathname !== '/api/health' && req.headers.authorization !== 'Bearer ' + cfg.apiToken) {
       res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'unauthorized' }));
     }
+    if (await emailReport.handle(req, res, url)) return;
     if (url.pathname.startsWith('/api/ask') && await ask.handle(req, res, url)) return;
     if (req.method === 'GET' && url.pathname === '/api/state') {
       if (url.searchParams.get('fresh') === '1') cache = null;
@@ -124,4 +129,4 @@ const server = http.createServer(async (req, res) => {
 // Local: 127.0.0.1 only. Hosted (HOST=0.0.0.0, PORT set by Render): all interfaces, and API_TOKEN is then mandatory.
 const host = process.env.HOST || '127.0.0.1';
 if (host !== '127.0.0.1' && host !== 'localhost' && !cfg.apiToken) { console.error('Refusing to listen on ' + host + ' without API_TOKEN set.'); process.exit(1); }
-server.listen(cfg.port, host, () => { log(`TRITORC backend listening on http://${host}:${cfg.port}  (db: ${cfg.dbName})`); if (cfg.mongoUri) state().catch((e) => log('first state build failed: ' + e.message)); });   // warm the cache so the first question or page load is quick
+server.listen(cfg.port, host, () => { emailReport.start(); log(`TRITORC backend listening on http://${host}:${cfg.port}  (db: ${cfg.dbName})`); if (cfg.mongoUri) state().catch((e) => log('first state build failed: ' + e.message)); });   // warm the cache so the first question or page load is quick

@@ -1,0 +1,99 @@
+// Tests for the emailed SEO report. No real mailbox and no database: Outlook is a small local SMTP server, MongoDB an in-memory fake.
+import './env.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { SMTPServer } from 'smtp-server';
+import { buildState } from '../src/state.js';
+import { createAsk } from '../src/ask.js';
+import { createEmailReport, periodOf, reportData, reportHtml, parseEmails } from '../src/emailreport.js';
+import { explain, sendMail, mailConfig } from '../src/mailer.js';
+import { fakeDb, fixture } from './fixture.mjs';
+
+const S = await buildState(fakeDb(fixture())), NOW = new Date('2026-12-21T10:00:00Z');
+const ask = createAsk({ getState: async () => S, dataDir: 'unused-test-dir', env: { ASK_PROXY_SECRET: 'sekret' }, now: () => NOW });
+const ENV = { SMTP_USER: 'reports@example.com', SMTP_PASS: 'test-only' };
+
+function memDb() {
+  const store = {}, hit = (d, f) => Object.entries(f).every(([k, v]) => (v && typeof v === 'object' && !(v instanceof Date) ? '$lt' in v && d[k] < v.$lt : d[k] === v));
+  return { store, collection: (n) => { const c = store[n] ||= []; return {
+    find: (f) => { let r = c.filter((d) => hit(d, f)); const o = { sort: (s) => { const [k, dir] = Object.entries(s)[0]; r.sort((a, b) => (a[k] - b[k]) * dir); return o; }, limit: (x) => { r = r.slice(0, x); return o; }, toArray: async () => r }; return o; },
+    insertOne: async (d) => { if (d._id && c.some((x) => x._id === d._id)) throw Object.assign(new Error('dup'), { code: 11000 }); c.push({ ...d }); },
+    updateOne: async (f, u, o = {}) => { let d = c.find((x) => hit(x, f)); if (!d) { if (!o.upsert) return { modifiedCount: 0 }; c.push({ ...f, ...u.$setOnInsert }); return { modifiedCount: 0 }; } Object.assign(d, u.$set); for (const [k, v] of Object.entries(u.$inc || {})) d[k] += v; for (const k of Object.keys(u.$unset || {})) delete d[k]; return { modifiedCount: 1 }; },
+    deleteOne: async (f) => { const i = c.findIndex((x) => hit(x, f)); if (i >= 0) c.splice(i, 1); } }; } };
+}
+function mk({ at = NOW, env = ENV, fail } = {}) {
+  const db = memDb(), sent = [], clock = { at, fail };
+  const r = createEmailReport({ getDb: async () => db, getState: async () => S, runTool: ask.runTool, identity: ask.identity, env, now: () => clock.at, send: async (m) => { await new Promise((k) => setTimeout(k, 5)); if (clock.fail) throw new Error('smtp down'); sent.push(m); return { rejected: [] }; } });
+  return { r, db, sent, clock };
+}
+async function serve(t, r) {
+  const s = http.createServer(async (q, a) => { if (!await r.handle(q, a, new URL(q.url, 'http://x'))) { a.writeHead(404); a.end(); } }); await new Promise((k) => s.listen(0, '127.0.0.1', k)); t.after(() => s.close());
+  const base = 'http://127.0.0.1:' + s.address().port;
+  return async (method, path, body, role = 'editor', extra = {}) => { const x = await fetch(base + '/api/ask-report' + path, { method, body: body && JSON.stringify(body), headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(role ? { 'x-tritorc-user': 'sam', 'x-tritorc-role': role, 'x-tritorc-proxy': 'sekret' } : {}), ...extra } }); const text = await x.text(); let j = null; try { j = JSON.parse(text); } catch { /* html */ } return { code: x.status, j, text }; };
+}
+
+test('periods: last month, year change, India time, 30 days', () => {
+  const m = periodOf('month', NOW); assert.deepEqual([m.from, m.to, m.prev.from, m.prev.to, m.label], ['2026-11-01', '2026-11-30', '2026-10-01', '2026-10-31', 'November 2026']);
+  assert.equal(periodOf('month', new Date('2027-01-01T05:00:00Z')).from, '2026-12-01');
+  assert.equal(periodOf('month', new Date('2026-12-31T19:00:00Z')).from, '2026-12-01');       // already 1 January in India
+  assert.equal(periodOf('month', new Date('2027-03-01T05:00:00Z')).to, '2027-02-28');
+  const d = periodOf('30', NOW); assert.deepEqual([d.from, d.to, d.prev.from, d.prev.to], ['2026-11-21', '2026-12-20', '2026-10-22', '2026-11-20']);
+});
+test('figures, direction of change and escaping', async () => {
+  const d = await reportData(S, ask.runTool, periodOf('30', NOW)), k = Object.fromEntries(d.kpis.map((x) => [x.label, x]));
+  assert.equal(k['Website visits (sessions)'].value, '9,000'); assert.deepEqual(k['Website visits (sessions)'].change, { good: true, text: '▲ 100%' });
+  assert.deepEqual(k['Average Google position'].change, { good: true, text: '▼ 3 places' }); assert.equal(k['WhatsApp clicks'], undefined);
+  assert.ok(d.queries.every((x) => !/tritorc/i.test(x.query))); assert.equal(d.issues.critical, 1);
+  d.queries[0].query = '<img src=x onerror=alert(1)>'; const h = reportHtml(d, 'https://seodashboard.tritorc.com'); assert.ok(!h.includes('<img') && h.includes('&lt;img')); assert.ok(!/undefined|NaN|\[object/.test(h));
+});
+test('says so when the period is not complete', async () => { const d = await reportData(S, ask.runTool, periodOf('month', NOW)); assert.ok(d.notes.some((x) => /Data starts on/.test(x))); });
+test('address checks', () => {
+  assert.deepEqual(parseEmails('A@x.com, b@y.com;a@x.com', 10), ['a@x.com', 'b@y.com']);
+  for (const bad of ['', 'nope', 'a@b', 'a@x.com\r\nBcc:z', 'a<b>@x.com']) assert.throws(() => parseEmails(bad, 10));
+});
+test('monthly send: only when due, once, even with two servers', async () => {
+  const x = mk({ at: new Date('2027-01-01T04:00:00Z') }); x.db.collection('report_recipients').insertOne({ _id: '1', siteId: 'tritorc', email: 'a@x.com', monthly: true, addedAt: 1 }); await x.db.collection('report_recipients').insertOne({ _id: '2', siteId: 'tritorc', email: 'off@x.com', monthly: false, addedAt: 2 });
+  assert.equal(await x.r.tick(), 'not due'); x.clock.at = new Date('2027-01-01T04:31:00Z');
+  assert.deepEqual((await Promise.all([x.r.tick(), x.r.tick()])).sort(), ['done', 'sent']); assert.equal(await x.r.tick(), 'done');
+  assert.equal(x.sent.length, 1); assert.deepEqual(x.sent[0].to, ['a@x.com']); assert.match(x.sent[0].subject, /December 2026/);
+  x.clock.at = new Date('2027-01-04T05:00:00Z'); assert.equal(await x.r.tick(), 'not due');
+});
+test('monthly send: a failure is retried hourly, at most 6 times; nobody listed sends nothing', async () => {
+  const x = mk({ at: new Date('2027-01-01T05:00:00Z'), fail: true }); assert.equal(await x.r.tick(), 'nobody');
+  await x.db.collection('report_recipients').insertOne({ _id: '1', siteId: 'tritorc', email: 'a@x.com', monthly: true, addedAt: 1 });
+  assert.equal(await x.r.tick(), 'failed'); assert.equal(await x.r.tick(), 'done');
+  const step = () => { x.clock.at = new Date(x.clock.at.getTime() + 61 * 60e3); return x.r.tick(); };
+  for (let i = 0; i < 5; i++) assert.equal(await step(), 'failed'); assert.equal(await step(), 'done');
+  const y = mk({ at: new Date('2027-01-01T05:00:00Z'), fail: true }); await y.db.collection('report_recipients').insertOne({ _id: '1', siteId: 'tritorc', email: 'a@x.com', monthly: true, addedAt: 1 });
+  await y.r.tick(); y.clock.fail = false; y.clock.at = new Date('2027-01-01T06:30:00Z'); assert.equal(await y.r.tick(), 'sent');
+});
+test('only signed-in administrators and editors', async (t) => {
+  const x = mk(), c = await serve(t, x.r);
+  for (const role of [null, 'viewer']) { const g = await c('GET', '', null, role); assert.equal(g.j.canEdit, false); assert.equal(g.j.recipients, undefined);
+    for (const [m, p, b] of [['POST', '/send', { to: 'a@x.com' }], ['POST', '/test', {}], ['POST', '/recipients', { emails: 'a@x.com' }], ['GET', '/preview', null]]) assert.equal((await c(m, p, b, role)).code, 403); }
+  assert.equal((await c('GET', '', null, 'admin', { 'x-tritorc-proxy': 'guess' })).j.canEdit, false);
+  assert.equal((await c('POST', '/send', { to: 'a@x.com' }, 'admin', { origin: 'https://evil.example' })).code, 403); assert.equal(x.sent.length, 0);
+});
+test('add, untick, remove, send, test, preview', async (t) => {
+  const x = mk(), c = await serve(t, x.r);
+  let r = await c('POST', '/recipients', { emails: 'A@x.com, b@x.com' }); assert.equal(r.code, 200); assert.equal(r.j.recipients.length, 2); assert.equal((await c('POST', '/recipients', { emails: 'a@x.com' })).j.recipients.length, 2);
+  assert.equal((await c('POST', '/recipients', { emails: Array.from({ length: 19 }, (_, i) => 'p' + i + '@x.com') })).code, 400);
+  assert.equal((await c('PATCH', '/recipients', { email: 'b@x.com', monthly: false })).j.recipients.find((z) => z.email === 'b@x.com').monthly, false);
+  assert.equal((await c('POST', '/test', {})).j.sent, 1); assert.deepEqual(x.sent[0].to, ['a@x.com']); assert.match(x.sent[0].subject, /^\[Test\]/);
+  assert.equal((await c('POST', '/send', { to: ['z@x.com'], period: '30' })).j.sent, 1); assert.equal((await c('POST', '/send', { to: Array.from({ length: 11 }, (_, i) => i + '@x.com') })).code, 400);
+  assert.equal((await c('DELETE', '/recipients', { email: 'a@x.com' })).j.recipients.length, 1);
+  const p = await c('GET', '/preview?period=month'); assert.equal(p.code, 200); assert.match(p.text, /November 2026/);
+  r = await c('GET', ''); assert.equal(r.j.recent.length, 2); assert.equal(r.j.next, '1 Jan 2027'); assert.ok(!r.text.includes('test-only'));
+});
+test('real SMTP conversation: right sender and content; wrong password explained', async (t) => {
+  const got = []; const s = new SMTPServer({ authOptional: false, allowInsecureAuth: true, disabledCommands: ['STARTTLS'], onAuth: (a, _s, cb) => (a.password === 'test-only' ? cb(null, { user: a.username }) : cb(new Error('5.7.139 Authentication unsuccessful, SmtpClientAuthentication is disabled for the Mailbox'))),
+    onData: (st, ses, cb) => { let b = ''; st.on('data', (z) => (b += z)); st.on('end', () => { got.push({ b, env: ses.envelope }); cb(); }); } });
+  s.on('error', () => {}); await new Promise((k) => s.listen(0, '127.0.0.1', k)); t.after(() => new Promise((k) => s.close(k)));
+  const env = { ...ENV, SMTP_HOST: '127.0.0.1', SMTP_PORT: s.server.address().port };
+  const r = await sendMail({ to: ['a@x.com', 'b@x.com'], subject: 'Hi', html: '<b>x</b>', text: 'x' }, env); assert.equal(r.rejected.length, 0);
+  assert.equal(got[0].env.mailFrom.address, 'reports@example.com'); assert.equal(got[0].env.rcptTo.length, 2); assert.match(got[0].b, /From: TRITORC SEO Dashboard <reports@example\.com>/);
+  await assert.rejects(sendMail({ to: ['a@x.com'], subject: 'Hi', html: 'x' }, { ...env, SMTP_PASS: 'wrong-one' }), (e) => /Authenticated SMTP/.test(e.message) && !e.message.includes('wrong-one'));
+  await assert.rejects(sendMail({ to: ['a@x.com'], subject: 'x', html: 'x' }, {}), /not set up/);
+});
+test('defaults to Outlook over STARTTLS', () => { const c = mailConfig(ENV); assert.deepEqual([c.host, c.port, c.from], ['smtp.office365.com', 587, 'reports@example.com']); assert.match(explain({ code: 'EAUTH' }, c), /did not accept the sign-in/); });
