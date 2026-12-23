@@ -50,12 +50,13 @@ export async function reportData(state, runTool, p) {
   const channels = (cur.sessions_by_channel || []).slice(0, 6), au = cur.audience_latest_window || {}, share = (t, l) => (l && l.length ? [t + l.slice(0, 4).map((x) => x.name + ' ' + n0(x.share_pct) + '%').join(', ') + '.'] : []);
   const money = (cu, v) => (v == null ? '-' : (cu && cu !== '?' ? cu + ' ' : '') + v.toLocaleString('en-IN', { maximumFractionDigits: 2 })), names = { google: 'Google Ads', meta: 'Meta (Facebook, Instagram)', linkedin: 'LinkedIn' };
   const fresh = clSite.site && clSite.site.sessions > 0 && clSite.latest_snapshot_date >= shift(p.to, -3) && !(clSite.hours_since_fetch > 24 * 7), w = fresh && (clPages.rows || [])[0];   // old behaviour data is left out rather than shown as current
-  const losers = (falling.rows || []).filter((r) => r.clicks != null && r.clicks_prev != null && r.clicks_prev - r.clicks >= 5);
+  const losers = (falling.rows || []).filter((r) => r.clicks != null && r.clicks_prev != null && r.clicks_prev - r.clicks >= Math.max(5, r.clicks_prev * 0.1));   // small wobbles are not news
   const issues = { open: audit.issues ? audit.issues.matching : 0, critical: critical.issues ? critical.issues.matching : 0, rows: critical.issues ? critical.issues.rows : [] };
 
   const health = [], add = (label, text, tone) => health.push({ label, text, tone });
   const sp = cwv.page_counts_by_status || {}, site = cwv.site_wide_field_data, word = (x) => String(x).replace(/_/g, ' '), sc = audit.scores || {}, up = status.uptime_pct || {}, ssl = status.ssl_certificate;
-  if (site) add('Mobile speed for real visitors, whole site', word(site.status) + (site.lcp_seconds != null ? ' (main content appears in ' + site.lcp_seconds + ' s; good is 2.5 s or less)' : ''), site.status === 'good' ? 'good' : site.status === 'poor' ? 'bad' : 'warn');
+  const slow = site ? [site.lcp_seconds > 2.5 && 'main content appears in ' + site.lcp_seconds + ' s (good is 2.5 s or less)', site.inp_ms > 200 && 'reacts to a tap in ' + site.inp_ms + ' ms (good is 200 ms or less)', site.cls > 0.1 && 'layout shift is ' + site.cls + ' (good is 0.1 or less)'].filter(Boolean) : [];   // only what misses the target
+  if (site) add('Mobile speed for real visitors, whole site', word(site.status) + (slow.length ? ': ' + slow.join('; ') : ''), site.status === 'good' ? 'good' : site.status === 'poor' ? 'bad' : 'warn');
   if (sp.good + sp.needs_improvement + sp.poor > 0) add('Pages with their own speed data', sp.good + ' good, ' + sp.needs_improvement + ' need improvement, ' + sp.poor + ' poor', sp.poor ? 'warn' : 'good');
   if (sc.mean != null) add('On-page SEO score', sc.mean + ' out of 100 on average; ' + n0(sc.pages_below_threshold) + ' of ' + n0(sc.pages_scored) + ' pages are below ' + sc.threshold, sc.mean >= sc.threshold ? 'good' : 'warn');
   if (audit.issues) add('Open SEO issues', n0(issues.open) + ', of which ' + n0(issues.critical) + ' critical', issues.critical ? 'bad' : issues.open ? 'warn' : 'good');

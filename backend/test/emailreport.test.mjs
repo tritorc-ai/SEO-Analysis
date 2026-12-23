@@ -52,6 +52,9 @@ test('fuller report: sections, plain summary, and a missing source only drops it
   assert.match(d.summary[0], /9,000 visits, up 100% on the 30 days before/); assert.equal(d.weeks.length, 5); assert.ok(d.weeks.every((w) => Math.round(w.perDay) === 300));
   assert.deepEqual(d.losers.map((x) => x.path), ['/products/hydraulic-torque-wrench']); assert.ok(d.actions.some((a) => /Broken internal link/.test(a.title)) && /certificate/.test(d.actions[0].title));
   for (const t of ['Summary', 'Visits week by week', 'Search terms close to page one', 'Pages that lost clicks', 'How visitors behaved', 'Website health', 'What to do next']) assert.ok(h.includes(t), t);
+  assert.match(d.health[0].text, /^needs improvement: main content appears in 3 s \(good is 2.5 s or less\)$/);
+  const small = await reportData(S, async (n, a, s) => (n === 'pages' ? { rows: [{ path: '/', clicks: 1071, clicks_prev: 1093 }] } : n === 'core_web_vitals' ? { page_counts_by_status: {}, site_wide_field_data: { status: 'needs_improvement', lcp_seconds: 2.2, inp_ms: 260, cls: 0.05 } } : ask.runTool(n, a, s)), periodOf('30', NOW));
+  assert.equal(small.losers.length, 0); assert.equal(small.health[0].text, 'needs improvement: reacts to a tap in 260 ms (good is 200 ms or less)');
   assert.ok(!h.includes('Paid advertising')); assert.ok(!/undefined|NaN|\[object|null/.test(h)); assert.ok(h.length < 100_000);   // Gmail cuts mails off at about 102 KB
   const paid = { rows: [{ group: 'google', currency: 'INR', spend: 125000.5, clicks: 900, cpc: 138.89, conversions: 12 }] };
   const h2 = reportHtml(await reportData(S, async (n, a, s) => (n === 'paid_summary' ? paid : ask.runTool(n, a, s)), periodOf('30', NOW)), 'x'); assert.ok(h2.includes('Paid advertising') && h2.includes('INR 1,25,000.5'));
