@@ -1,7 +1,8 @@
 // Adds an "Email ID" to the Users page (/auth/admin): a column, a box in Add/Edit user, and the checks behind it.
 // otp.mjs sends a sign-in code only to an email ID that is saved on an active account, so this is where people are allowed in by code.
 //   node add-email.mjs /opt/tritorc/auth
-// Safe to re-run: does nothing if both files already have it. Every change must apply exactly once in both files or nothing is written.
+// It also stops an edit from signing people out unless their access changed (saving your own details used to sign you out).
+// Safe to re-run: each part is skipped if it is already there. Every change must apply exactly once or nothing is written.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -26,11 +27,16 @@ const EDITS = {
   ],
 };
 
+// Runs on its own mark, so it also reaches a server that already has the email ID.
+const KEEP = ["    if (d.active === false || d.role || d.sites) await sessions.deleteMany({ userId: id });",
+  "    // sign the person out only when their access really changed; never yourself (you cannot demote or disable your own account)\n    const accessChanged = d.active === false || (d.role && d.role !== u.role) || (d.sites && [...d.sites].sort().join() !== [...(u.sites || [])].sort().join());\n    if (accessChanged && !self) await sessions.deleteMany({ userId: id });"];
+
 const out = {};
 for (const [name, edits] of Object.entries(EDITS)) {
   let src = fs.readFileSync(path.join(dir, name), 'utf8');
-  if (src.includes(MARK[name])) continue;
-  for (const [from, to] of edits) {
+  const todo = [...(src.includes(MARK[name]) ? [] : edits), ...(name === 'server.mjs' && !src.includes('accessChanged') ? [KEEP] : [])];
+  if (!todo.length) continue;
+  for (const [from, to] of todo) {
     const n = src.split(from).length - 1;
     if (n !== 1) { console.error(`${name}: cannot apply "${from.trim().slice(0, 50)}" (found ${n} places, expected 1). Nothing was changed.`); process.exit(1); }
     src = src.replace(from, () => to);
@@ -38,7 +44,7 @@ for (const [name, edits] of Object.entries(EDITS)) {
   if (name === 'views.mjs') src = src.replaceAll('colspan="8"', 'colspan="9"');
   out[name] = src;
 }
-if (!Object.keys(out).length) { console.log('Users page: already has the email ID'); process.exit(0); }
+if (!Object.keys(out).length) { console.log('Users page: already up to date'); process.exit(0); }
 const tmp = (n) => path.join(dir, `${n}.email-new.mjs`);
 try {
   for (const [n, src] of Object.entries(out)) { fs.writeFileSync(tmp(n), src); execFileSync(process.execPath, ['--check', tmp(n)], { stdio: 'pipe' }); }
@@ -47,4 +53,4 @@ try {
   console.error(`The patched files do not parse, nothing was changed.\n${String(e.stderr || e.message)}`); process.exit(1);
 }
 for (const n of Object.keys(out)) fs.renameSync(tmp(n), path.join(dir, n));
-console.log(`Users page: email ID added (${Object.keys(out).join(', ')})`);
+console.log(`Users page: updated (${Object.keys(out).join(', ')})`);
