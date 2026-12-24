@@ -33,13 +33,14 @@ grep -qE '^BREVO_API_KEY=.+' "$ENV_FILE" || { echo "No BREVO_API_KEY in $SOCIAL_
 # 2. files (copies of the current ones are kept for the roll-back)
 BK="/root/tritorc-auth-before-otp-$(date +%Y%m%d%H%M%S)"
 mkdir -p "$BK" && chmod 700 "$BK"
-cp -a "$AUTH/server.mjs" "$BK/"
+cp -a "$AUTH/server.mjs" "$AUTH/views.mjs" "$BK/"
 [ -f "$AUTH/otp.mjs" ] && cp -a "$AUTH/otp.mjs" "$BK/"
 OWNER="$(stat -c %U:%G "$AUTH/server.mjs")"
 install -m 644 "$HERE/otp.mjs" "$AUTH/otp.mjs"
 install -m 644 "$HERE/add-otp.mjs" "$AUTH/add-otp.mjs"
 node "$AUTH/add-otp.mjs" "$AUTH/server.mjs"
-chown "$OWNER" "$AUTH/server.mjs" "$AUTH/otp.mjs" "$AUTH/add-otp.mjs"
+node "$HERE/add-email.mjs" "$AUTH"   # the Email ID box on the Users page
+chown "$OWNER" "$AUTH/server.mjs" "$AUTH/views.mjs" "$AUTH/otp.mjs" "$AUTH/add-otp.mjs"
 
 # 3. restart and check; roll back if the sign-in page does not come back with the button
 systemctl restart "$SERVICE"
@@ -56,6 +57,7 @@ fi
 echo "The sign-in service did not come back with the new button. Putting the previous files back."
 journalctl -u "$SERVICE" -n 25 --no-pager | sed -E 's/[A-Za-z0-9_-]{40,}/[hidden]/g' || true
 cp -a "$BK/server.mjs" "$AUTH/server.mjs"
+cp -a "$BK/views.mjs" "$AUTH/views.mjs"
 if [ -f "$BK/otp.mjs" ]; then cp -a "$BK/otp.mjs" "$AUTH/otp.mjs"; else rm -f "$AUTH/otp.mjs"; fi
 systemctl restart "$SERVICE"
 sleep 3

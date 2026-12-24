@@ -26,6 +26,8 @@ files are put back. Run it again after changing `otp.mjs`.
 - Type your email in the **Email ID** box under the password form and press **Email me a sign-in code**. A 6-digit
   code arrives from the Brevo sender (contact@tritorc.net). It works once, for 10 minutes.
 - The email does not show the person's name.
+- **Who gets a code:** only an active account whose **Email ID** is saved on the Users page (`/auth/admin`, Add user or Edit).
+  Two accounts cannot share an email ID. `add-email.mjs` adds that box to `server.mjs` and `views.mjs`; the installer runs it.
 - Five wrong guesses burn the code. One code per minute and five per hour per account; thirty per hour per network.
   Wrong codes count towards the same 15-minute lock-out as wrong passwords.
 - Only a hash of the code is stored (MongoDB collection `login_codes` in `tritorc_auth`, cleared automatically).
