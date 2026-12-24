@@ -56,10 +56,13 @@ the Backlink Repository list is a paid product. Run once: `cd tools/backlink-opp
 3. **Majestic** (Toolzbuy > Majestic > Site Explorer). For each domain in `domains.txt`, read Trust Flow, Citation Flow,
    referring domains, primary topic and last crawl into `data/metrics.json` as
    `{"domain": {"tf": 37, "cf": 36, "rd": 15312, "topic": "Business/Directories", "lastCrawl": "2026-12-19 07:16:08"}}`.
-   The shared account rate-limits after about 170 domains; continue later.
+   The shared account can rate-limit (it stopped after 169 domains on 22-Dec-2026); one lookup every 7 seconds or more got
+   through 158 domains on 24-Dec-2026. All 327 shortlisted domains now have data.
 4. `node full-refresh.mjs auto` refreshes Tranco ranks and visits every shortlisted page (about 15 minutes).
 5. Optional: sites that block robots can be opened in a browser and recorded in `data/chrome.json`;
-   big platforms' standard terms are in `data/platforms.json`.
+   big platforms' standard terms are in `data/platforms.json`. Look at every newly
+   qualified site before publishing: old Trust Flow hides hijacked or closed domains. Record those in `data/chrome.json` as
+   `{"dead": true, "ti": "reason", "on": "24-Dec-2026"}` and they are listed as down.
 6. `node full-refresh.mjs build` writes `data/Tritorc_Backlink_Qualification.xlsx`, prints an audit (totals, rules,
    source values), and writes the data into the dashboard page. Review the audit, commit the page, push to the branch.
 

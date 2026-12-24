@@ -3,20 +3,22 @@
 const fs = require("fs");
 const ExcelJS = require("exceljs");
 const [, , IN, MET, OUT, TRA, VIS, PLAT, DOCP, CHP] = process.argv;
-const CH = CHP && fs.existsSync(CHP) ? JSON.parse(fs.readFileSync(CHP, "utf8")) : {};
+// read JSON and turn HTML entities in scraped titles and links back into plain characters
+const readJson = (f) => JSON.parse(fs.readFileSync(f, "utf8").replace(/&amp;/g, "&").replace(/&quot;|&#0?34;/g, '\\"').replace(/&#0?39;|&#x27;|&apos;|&rsquo;/gi, "'").replace(/&nbsp;|&#160;/g, " ").replace(/&mdash;|&ndash;|&#821[12];/g, "-"));
+const CH = CHP && fs.existsSync(CHP) ? readJson(CHP) : {};
 const normU = (u) => u.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").toLowerCase();
 function chromeInfo(url) {
   const r = CH[normU(url)];
   if (!r) return null;
-  const note = r.hard ? "Blocked even in a real browser (Cloudflare / regional block) - check by hand, e.g. via VPN" : r.dead ? "Not available: " + (r.ti || "site down") : "Opened in Chrome 22-Dec-2026 - " + (r.ti || "");
+  const note = r.hard ? "Blocked even in a real browser (Cloudflare / regional block) - check by hand, e.g. via VPN" : r.dead ? "Not available: " + (r.ti || "site down") : "Opened in Chrome " + (r.on || "22-Dec-2026") + " - " + (r.ti || "");
   const contact = [(r.em || []).join(", ") || null, r.c || null].filter(Boolean).join(" | ") || null;
   const details = r.p ? "Pricing / advertise page: " + r.p + (r.pr && r.pr.length ? " (prices seen: " + r.pr.join(", ") + ")" : "") : null;
   return { note, contact, details, pricing: r.pricing || null, ok: !r.hard && !r.dead, fr: r.fr || "" };
 }
-const DOC = DOCP && fs.existsSync(DOCP) ? JSON.parse(fs.readFileSync(DOCP, "utf8")) : null;
+const DOC = DOCP && fs.existsSync(DOCP) ? readJson(DOCP) : null;
 const DR = DOC ? DOC.records || [] : [];
 const DS = { total: DR.length, live: DR.filter((r) => r.visit && r.visit.live).length, blocked: DR.filter((r) => r.visit && r.visit.blocked).length, ranked: DR.filter((r) => r.tranco && r.tranco.rank != null).length, overlap: DR.filter((r) => r.already_in_repo_list).length, high: DR.filter((r) => r.priority === "High").length, existing: DR.filter((r) => r.existing_tritorc_listing).length };
-const V = VIS && fs.existsSync(VIS) ? JSON.parse(fs.readFileSync(VIS, "utf8")) : {};
+const V = VIS && fs.existsSync(VIS) ? readJson(VIS) : {};
 const RC = fs.existsSync(process.cwd() + "/recheck.json") ? JSON.parse(fs.readFileSync(process.cwd() + "/recheck.json", "utf8")) : {};
 const P = PLAT && fs.existsSync(PLAT) ? JSON.parse(fs.readFileSync(PLAT, "utf8")) : {};
 function siteInfo(url, d) {
@@ -30,17 +32,18 @@ function siteInfo(url, d) {
     const rc = RC[hrefOf(url)];
     const down = !v.live && !v.blocked && !(rc && rc.st >= 200 && rc.st < 400);
     const code = rc ? (rc.err || rc.st) : (v.err || v.status);
-    if (!v.live && rc && rc.st >= 200 && rc.st < 400) note = "Live on recheck 22-Dec-2026" + (rc.title ? " - " + rc.title : "") + " (first visit failed: " + (v.err || "HTTP " + v.status) + ")";
-    if (down) note = (code === 404 ? "Site down - submission page not found (HTTP 404); the site may have moved it" : "Site down - " + (typeof code === "number" ? "HTTP " + code : code)) + " - failed 2 checks on 22-Dec-2026; recheck before use";
+    if (!v.live && rc && rc.st >= 200 && rc.st < 400) note = "Live on recheck " + (rc.on || "22-Dec-2026") + (rc.title ? " - " + rc.title : "") + " (first visit failed: " + (v.err || "HTTP " + v.status) + ")";
+    if (down) note = (code === 404 ? "Site down - submission page not found (HTTP 404); the site may have moved it" : "Site down - " + (typeof code === "number" ? "HTTP " + code : code)) + " - failed 2 checks on " + ((rc && rc.on) || "22-Dec-2026") + "; recheck before use";
     if (v.live) {
       const articleSrc = /\/articles?\/|\/news\/|detail\.php|\.pdf|\/moving\/|\/blog\//i.test(v.pricingUrl || "") || /\/[^/?#]*-[^/?#]*-[^/?#]*-[^/?#]*/.test((v.pricingUrl || "").replace(/^https?:\/\/[^/]+/, ""));
       pricing = v.pricing === "Unclear" || (v.pricing === "Paid" && articleSrc) ? "To check" : v.pricing === "Paid" ? "Paid options" : v.pricing;
       details = articleSrc ? null : v.prices && v.prices.length ? "Prices on " + (v.pricingUrl || "the page") + ": " + v.prices.join(", ") + " - may be ad rates or premium tiers; check whether a free listing exists" : v.pricingUrl ? "See " + v.pricingUrl : null;
       const c = [];
       const own = (v.emails || []).filter((e) => e.split("@")[1].includes(new URL(hrefOf(url)).hostname.split(".").slice(-2)[0]));
-      const em = own.length ? own : v.emails || [];
+      const foreign = new Set((v.emails || []).map((e) => e.split("@")[1]));
+      const em = own.length ? own : foreign.size > 1 ? [] : v.emails || []; // several unrelated domains = listed companies' emails, not the site's
       if (em.length) c.push(em.join(", "));
-      if (v.contactUrl) c.push(v.contactUrl);
+      if (v.contactUrl && !/constantcontact|list-manage|mailchimp/i.test(v.contactUrl)) c.push(v.contactUrl);
       contact = c.length ? c.join(" | ") : null;
     }
   }
@@ -168,6 +171,8 @@ const STATUS_COL = "U";
 const rm = wb.addWorksheet("Read Me", { properties: { tabColor: { argb: "FFD42426" } } });
 rm.columns = [{ width: 30 }, { width: 115 }];
 const nMet = Object.values(M).filter((x) => x && x.tf != null).length;
+const DOMF = require("path").join(require("path").dirname(IN), "domains.txt"); // shortlisted domains to look up
+const nTot = fs.existsSync(DOMF) ? fs.readFileSync(DOMF, "utf8").split(/\r?\n/).filter(Boolean).length : nMet;
 [
   ["TRITORC BACKLINK QUALIFICATION WORKBOOK", ""],
   ["Sources", "1) Backlink Repository (repo.accesstool.in): all 21 categories, URL + DA. 2) Majestic Site Explorer (via Toolzbuy): Trust Flow, Citation Flow, referring domains, topic and last-crawled date for the " + nMet + " shortlisted domains. Pulled " + new Date().toISOString().slice(0, 10) + ". 3) Tranco (free public ranking): global rank and 30-day trend for every shortlisted domain."],
@@ -199,7 +204,7 @@ const nMet = Object.values(M).filter((x) => x && x.tf != null).length;
   ["... - verify TF", "No Majestic or Tranco data for this row (not on the shortlist)."],
   ["Check DA", "The repo gave no DA (Press Release, SEO Audit). Look it up."],
   ["Low priority", "Low-fit category; only worth it for brand presence."],
-  ["Check - page or site down", "The submission page did not load on two separate checks. Recheck before using; it is not counted as qualified."],
+  ["Check - page or site down", "The submission page did not load on two separate checks, or the site no longer offers what the list says (hijacked, closed or repurposed; the note gives the reason). Not counted as qualified."],
   ["Reject - ...", "Fails a rule. The reason is shown."],
   ["", ""],
   ["Caveat", "Relevance and Country are automatic guesses from the domain text. Spot-check before outreach. Majestic values are for the root domain or subdomain, not the exact submission page."],
@@ -231,14 +236,14 @@ const TL = [
   [6, "Semrush", "Toolzbuy shared access, Servers 1 and 2", "22-Dec-2026", "Both servers showed Semrush's 'Register to get 10 free requests' popup: the shared login was signed out.", "FAILED", "Nothing."],
   [7, "Majestic - Bulk Backlink Checker (paste)", "Toolzbuy shared access (maj.accesstool.in)", "22-Dec-2026", "Pasted 327 domains. Refused: 'Not enough analysis units' (costs 200 units per domain; shared account had about 12,200 left).", "FAILED", "Nothing."],
   [8, "Majestic - Bulk Backlink Checker (file upload)", "Toolzbuy shared access", "22-Dec-2026", "Uploaded the domain list (10 units per domain). Submitted twice; no report appeared on the Downloads page. The upload is likely blocked by the Toolzbuy proxy.", "FAILED", "Nothing."],
-  [9, "Majestic - Site Explorer (one domain at a time)", "Toolzbuy shared access", "22-Dec-2026", "Read each domain's summary page. Worked for " + nMet + " domains, then Majestic returned 'Fair Usage Limit Reached' (too many domains in a short time) for the rest. Retried later: still blocked.", "PARTLY WORKED", "For " + nMet + " domains: Trust Flow, Citation Flow, TF/CF ratio, Referring Domains, Majestic Topic, Last crawled date (Recency)."],
+  [9, "Majestic - Site Explorer (one domain at a time)", "Toolzbuy shared access", "22 and 24-Dec-2026", "Read each domain's summary page, in two runs. The first run (22-Dec) stopped after 169 domains with 'Fair Usage Limit Reached'; the second run (24-Dec) continued with the rest at a slower pace. Total read: " + nMet + " of " + nTot + " shortlisted domains.", nMet >= nTot ? "WORKED" : "PARTLY WORKED", "For " + nMet + " domains: Trust Flow, Citation Flow, TF/CF ratio, Referring Domains, Majestic Topic, Last crawled date (Recency)."],
   [10, "SE Ranking", "Toolzbuy shared access", "22-Dec-2026", "Toolzbuy showed 'Warning: Fake Reseller Detected' instead of opening the tool.", "FAILED", "Nothing."],
   [11, "Ahrefs", "-", "-", "Not included in the Toolzbuy Advance Plan.", "NOT AVAILABLE", "Nothing."],
   [12, "Tranco list (tranco-list.eu)", "Free public API, no login", "22-Dec-2026", "Looked up every shortlisted domain. " + nTr + " have a Tranco rank (" + Object.values(T).filter((x) => x && x.rank && x.rank <= 1000000).length + " within the top 1 million); " + nTrNot + " are not in Tranco's list.", "WORKED", "Tranco Rank and 30-day Traffic Trend for every shortlisted domain. Used to judge the domains Majestic could not check."],
-  [13, "Website visits (automated)", "Direct visit from this computer: submission page, homepage, contact and pricing pages", "22-Dec-2026", "Visited " + nVis + " Tier A/B submission pages (plus homepage, contact and pricing pages). Pricing is detected from page wording and prices shown, so 'Paid' may really be 'Freemium' (spot-check: slides.com has a free plan). " + nLive + " live, " + nBlock + " blocked automated visits, " + nDead + " not reachable.", "WORKED", "Pricing (Free / Paid / Freemium), prices seen, contact emails or contact-page links, live status and page title (in Notes)."],
+  [13, "Website visits (automated)", "Direct visit from this computer: submission page, homepage, contact and pricing pages", "22 and 24-Dec-2026", "Visited " + nVis + " shortlisted submission pages (plus homepage, contact and pricing pages). Pricing is detected from page wording and prices shown, so 'Paid' may really be 'Freemium' (spot-check: slides.com has a free plan). " + nLive + " live, " + nBlock + " blocked automated visits, " + nDead + " not reachable.", "WORKED", "Pricing (Free / Paid / Freemium), prices seen, contact emails or contact-page links, live status and page title (in Notes)."],
   [14, "Known platform terms", "General knowledge of big platforms' standard terms", "22-Dec-2026", "Used for big, well-known platforms (LinkedIn, Facebook, YouTube, Yelp, IndiaMART, TradeIndia and similar) because their pages block automated visits or show ad prices that are not listing prices.", "FILLED - VERIFY", "Pricing and Price Details marked '(known platform terms - verify)'."],
 ...(DOC ? [[15, "Word document: TRITORC Free Industrial Backlink Opportunities", "File supplied by the marketing team (Downloads folder)", "22-Dec-2026", "Read by a separate AI subagent: all tables, hyperlinks, section, market, recommended action, target pages and priority. " + DS.total + " routes extracted.", "WORKED", "New tab 'Industrial Routes (doc)': " + DS.total + " routes, " + DS.high + " High priority, " + DS.existing + " existing TRITORC listings to update, " + DS.overlap + " already in the repo list."], [16, "Tranco + website visit for the document's routes", "Same method as rows 12-13", "22-Dec-2026", "Ranked " + DS.ranked + " of " + DS.total + "; " + DS.live + " live, " + DS.blocked + " blocked automated visits.", "WORKED", "Tranco Rank, Traffic Trend, Site Check, Contact and Pricing Note columns on the doc tab."]] : []),
-  [DOC ? 17 : 15, "Real browser visits (Claude in Chrome)", "The user's own Chrome browser", "22-Dec-2026", "Opened the 53 sites that blocked automated visits (rows 13 and 16), waited for security checks to clear, and read each page. 39 opened, 12 blocked even in a real browser (Cloudflare / regional blocks: Yellow Pages, Superpages, Angi, 10times, Visual.ly, EnrollBusiness, BiggerPockets, Business.com, JobsDB, Yachting Pages, aiHitData), 2 confirmed dead (OilRegistry 'Site Unavailable'; Stack Overflow Jobs shut down).", "WORKED", "Contact emails and contact pages, pricing / advertise pages, free wording and live status for those sites (Notes start with 'Opened in Chrome' or 'Blocked even in a real browser')."],
+  [DOC ? 17 : 15, "Real browser visits (Claude in Chrome)", "The user's own Chrome browser", "22-Dec-2026", "Opened the 53 sites that blocked automated visits (rows 13 and 16), waited for security checks to clear, and read each page. 39 opened, 12 blocked even in a real browser (Cloudflare / regional blocks: Yellow Pages, Superpages, Angi, 10times, Visual.ly, EnrollBusiness, BiggerPockets, Business.com, JobsDB, Yachting Pages, aiHitData), 2 confirmed dead (OilRegistry 'Site Unavailable'; Stack Overflow Jobs shut down).", "WORKED", "Contact emails and contact pages, pricing / advertise pages, free wording and live status for those sites (Notes start with 'Opened in Chrome' or 'Blocked even in a real browser'). On 24-Dec-2026 every site that newly qualified on Majestic data was also checked for what it shows today; sites that were hijacked, closed or repurposed are marked 'Not available' with the reason."],
   [DOC ? 18 : 16, "Anything still blank", "-", "-", "Pricing 'To check' or empty Contact means the site gave no clear answer.", "MANUAL", "Team to check by hand."],
 ];
 TL.forEach((r) => tl.addRow(r));

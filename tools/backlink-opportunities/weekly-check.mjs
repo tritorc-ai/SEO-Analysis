@@ -26,7 +26,7 @@ const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const BLOCKED = new Set([400, 401, 403, 406, 412, 429, 503, 999]);
 const TRANCO_LIMIT = 200000; // rule: without Majestic data a site must be in Tranco's top 200,000
 // A page can load (HTTP 200) and still be dead: treat these titles as "down".
-const DEAD_TITLE = /site unavailable|page not found|not found|404|shut ?down|has been closed|no longer available|suspended|domain (is )?for sale|parked|coming soon|under construction/i;
+const DEAD_TITLE = /site unavailable|page not found|not found|404|shut ?down|has been closed|no longer available|suspended|domain (is )?for sale|parked|coming soon|under construction|\bjudi\b|togel|slot gacor|situs slot|sbobet|deposit qris/i; // last ones: expired domains taken over by gambling sites
 // States confirmed by a person in a real browser are not overwritten by the robot check.
 const HAND_DEAD = /^Not available/; // e.g. Stack Overflow Jobs: page loads but the service is shut down
 const HAND_BLOCKED = /^Blocked even in a real browser/; // geo or Cloudflare blocks: robot results are meaningless
