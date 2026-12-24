@@ -50,6 +50,8 @@ async function paidRows(db, from, to, coll = 'paid_rows') {
   }
   return { rows: out, fxMissing: [...fxMissing] };
 }
+// The same rows for other pages. Exchange rates come from the Lead Desk, so make sure they are loaded.
+export async function paidInr(db, from, to) { if (leaddeskReady()) await load().catch(() => {}); return paidRows(db, from, to); }
 async function ga4Rows(db, kind, from, to) {
   const docs = await db.collection('ga4_dim_daily').find({ siteId: cfg.siteId, kind, date: { $gte: new Date(from + 'T00:00:00Z'), $lte: new Date(to + 'T00:00:00Z') } }, { projection: { _id: 0, date: 1, rows: 1 } }).toArray();
   return docs.map((d) => ({ date: iso(d.date), rows: d.rows || [] }));

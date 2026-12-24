@@ -7,6 +7,7 @@ import { SMTPServer } from 'smtp-server';
 import { buildState } from '../src/state.js';
 import { createAsk } from '../src/ask.js';
 import { createEmailReport, periodOf, reportData, reportHtml, parseEmails } from '../src/emailreport.js';
+import { cleanSchedule, datesOf, dueSlot, nextSlot, slotText } from '../src/schedule.js';
 import { explain, sendMail, mailConfig } from '../src/mailer.js';
 import { fakeDb, fixture } from './fixture.mjs';
 
@@ -19,7 +20,7 @@ function memDb() {
   return { store, collection: (n) => { const c = store[n] ||= []; return {
     find: (f) => { let r = c.filter((d) => hit(d, f)); const o = { sort: (s) => { const [k, dir] = Object.entries(s)[0]; r.sort((a, b) => (a[k] - b[k]) * dir); return o; }, limit: (x) => { r = r.slice(0, x); return o; }, toArray: async () => r }; return o; },
     insertOne: async (d) => { if (d._id && c.some((x) => x._id === d._id)) throw Object.assign(new Error('dup'), { code: 11000 }); c.push({ ...d }); },
-    updateOne: async (f, u, o = {}) => { let d = c.find((x) => hit(x, f)); if (!d) { if (!o.upsert) return { modifiedCount: 0 }; c.push({ ...f, ...u.$setOnInsert }); return { modifiedCount: 0 }; } Object.assign(d, u.$set); for (const [k, v] of Object.entries(u.$inc || {})) d[k] += v; for (const k of Object.keys(u.$unset || {})) delete d[k]; return { modifiedCount: 1 }; },
+    updateOne: async (f, u, o = {}) => { let d = c.find((x) => hit(x, f)); if (!d) { if (!o.upsert) return { modifiedCount: 0 }; c.push({ ...f, ...u.$setOnInsert, ...u.$set }); return { modifiedCount: 0 }; } Object.assign(d, u.$set); for (const [k, v] of Object.entries(u.$inc || {})) d[k] += v; for (const k of Object.keys(u.$unset || {})) delete d[k]; return { modifiedCount: 1 }; },
     deleteOne: async (f) => { const i = c.findIndex((x) => hit(x, f)); if (i >= 0) c.splice(i, 1); } }; } };
 }
 function mk({ at = NOW, env = ENV, fail } = {}) {
@@ -98,7 +99,7 @@ test('add, untick, remove, send, test, preview', async (t) => {
   assert.equal((await c('POST', '/send', { to: ['z@x.com'], period: '30' })).j.sent, 1); assert.equal((await c('POST', '/send', { to: Array.from({ length: 11 }, (_, i) => i + '@x.com') })).code, 400);
   assert.equal((await c('DELETE', '/recipients', { email: 'a@x.com' })).j.recipients.length, 1);
   const p = await c('GET', '/preview?period=month'); assert.equal(p.code, 200); assert.match(p.text, /November 2026/);
-  r = await c('GET', ''); assert.equal(r.j.recent.length, 2); assert.equal(r.j.next, '1 Jan 2027'); assert.ok(!r.text.includes('test-only'));
+  r = await c('GET', ''); assert.equal(r.j.recent.length, 2); assert.equal(r.j.next, 'Friday 1 January 2027 at 10 am'); assert.equal(r.j.nextCovers, 'December 2026'); assert.ok(!r.text.includes('test-only'));
 });
 test('real SMTP conversation: right sender and content; wrong password explained', async (t) => {
   const got = []; const s = new SMTPServer({ authOptional: false, allowInsecureAuth: true, disabledCommands: ['STARTTLS'], onAuth: (a, _s, cb) => (a.password === 'test-only' ? cb(null, { user: a.username }) : cb(new Error('5.7.139 Authentication unsuccessful, SmtpClientAuthentication is disabled for the Mailbox'))),
@@ -111,3 +112,40 @@ test('real SMTP conversation: right sender and content; wrong password explained
   await assert.rejects(sendMail({ to: ['a@x.com'], subject: 'x', html: 'x' }, {}), /not set up/);
 });
 test('defaults to Outlook over STARTTLS', () => { const c = mailConfig(ENV); assert.deepEqual([c.host, c.port, c.from], ['smtp.office365.com', 587, 'reports@example.com']); assert.match(explain({ code: 'EAUTH' }, c), /did not accept the sign-in/); });
+
+/* ---------- the schedule ---------- */
+const T = (s) => new Date(s + '+05:30'), sch = (o) => cleanSchedule({ on: true, freq: 'weekly', weekday: 1, time: '08:00', range: 'week', ...o }, T('2026-12-24T12:00:00'));
+test('schedule: next and due times, in India time', () => {
+  const nx = (o, at) => slotText(nextSlot(sch(o), T(at)));
+  assert.equal(nx({}, '2026-12-24T12:00:00'), 'Monday 28 December 2026 at 8 am'); assert.equal(nx({}, '2026-12-28T08:00:00'), 'Monday 4 January 2027 at 8 am');
+  assert.equal(nx({ freq: 'daily', time: '00:15' }, '2026-12-31T23:59:00'), 'Friday 1 January 2027 at 12:15 am');
+  assert.equal(nx({ freq: 'monthly', dom: 31, time: '18:30' }, '2027-02-01T10:00:00'), 'Sunday 28 February 2027 at 6:30 pm');
+  assert.equal(nx({ freq: 'monthly', dom: 1 }, '2026-12-24T12:00:00'), 'Friday 1 January 2027 at 8 am');
+  assert.equal(nextSlot(sch({ freq: 'once', date: '2026-12-26' }), T('2026-12-27T00:00:00')), null); assert.equal(nextSlot(sch({ on: false }), NOW), null);
+  const due = (o, at, saved = 0) => { const x = dueSlot(sch(o), T(at), saved); return x == null ? null : slotText(x); };
+  assert.equal(due({}, '2026-12-28T07:59:00'), null); assert.equal(due({}, '2026-12-28T08:00:00'), 'Monday 28 December 2026 at 8 am');
+  assert.equal(due({}, '2026-12-29T20:00:00'), 'Monday 28 December 2026 at 8 am'); assert.equal(due({}, '2026-12-30T08:00:00'), null);        // catches up for two days, not longer
+  assert.equal(due({ freq: 'daily', time: '09:00' }, '2026-12-25T21:30:00'), null);
+  assert.equal(due({}, '2026-12-28T10:00:00', T('2026-12-28T09:00:00')), null);                                                            // saving a schedule never sends at once
+});
+test('schedule: dates covered', () => {
+  const d = (k, at) => { const x = datesOf(k, T(at)); return [x.from, x.to, x.prevFrom, x.prevTo]; };
+  assert.deepEqual(d('week', '2026-12-28T08:00:00'), ['2026-12-21', '2026-12-27', '2026-12-14', '2026-12-20']); assert.deepEqual(d('week', '2026-12-27T08:00:00'), ['2026-12-14', '2026-12-20', '2026-12-07', '2026-12-13']);
+  assert.deepEqual(d('7', '2027-01-01T00:10:00'), ['2026-12-25', '2026-12-31', '2026-12-18', '2026-12-24']); assert.deepEqual(d('month', '2027-01-01T00:10:00'), ['2026-12-01', '2026-12-31', '2026-11-01', '2026-11-30']);
+  const p = periodOf('custom', NOW, '2026-12-01', '2026-12-10'); assert.deepEqual([p.prev.from, p.prev.to, p.versus], ['2026-11-21', '2026-11-30', 'the 10 days before']);
+});
+test('schedule: wrong input gets a clear answer', () => {
+  for (const [o, m] of [[{ freq: 'hourly' }, /how often/], [{ time: '25:00' }, /time/], [{ weekday: 9 }, /day of the week/], [{ freq: 'monthly', dom: 0 }, /day of the month/], [{ range: 'all' }, /which dates/], [{ range: 'custom', from: '2026-12-01', to: '2026-12-02' }, /Once/], [{ freq: 'once', date: '2026-12-24', time: '11:00' }, /already passed/], [{ freq: 'once', date: '2026-02-30' }, /Choose the date/],
+    [{ freq: 'once', date: '2026-12-28', range: 'custom', from: '2026-12-10', to: '2026-12-01' }, /before/], [{ freq: 'once', date: '2026-12-28', range: 'custom', from: '2026-12-10', to: '2026-12-28' }, /27 December 2026 at the latest/]]) assert.throws(() => sch(o), m, JSON.stringify(o));
+});
+test('schedule: saved over HTTP, sent on the chosen day for the chosen dates, once', async (t) => {
+  const x = mk({ at: T('2026-12-24T12:00:00') }), c = await serve(t, x.r); await c('POST', '/recipients', { emails: 'a@x.com' });
+  assert.equal((await c('PUT', '/schedule', {}, 'viewer')).code, 403); assert.equal((await c('PUT', '/schedule', { freq: 'daily', time: 'x' })).code, 400);
+  let r = await c('PUT', '/schedule', { on: true, freq: 'once', date: '2026-12-26', time: '15:00', range: 'custom', from: '2026-12-01', to: '2026-12-15' });
+  assert.equal(r.code, 200); assert.equal(r.j.next, 'Saturday 26 December 2026 at 3 pm'); assert.equal(r.j.nextCovers, '1 Dec 2026 to 15 Dec 2026');
+  assert.equal(await x.r.tick(), 'not due'); x.clock.at = T('2026-12-26T15:00:30'); assert.deepEqual((await Promise.all([x.r.tick(), x.r.tick()])).sort(), ['done', 'sent']);
+  assert.match(x.sent[0].subject, /1 Dec 2026 to 15 Dec 2026/); x.clock.at = T('2027-01-01T10:05:00'); assert.equal(await x.r.tick(), 'not due');     // the old monthly send no longer applies
+  r = await c('PUT', '/schedule', { on: false, freq: 'daily', time: '09:00', range: '7' }); assert.equal(r.j.next, null); x.clock.at = T('2027-01-02T09:01:00'); assert.equal(await x.r.tick(), 'not due');
+  assert.equal((await c('POST', '/send', { to: ['b@x.com'], period: 'custom', dates: { from: '2026-12-02', to: '2026-12-08' } })).code, 200); assert.match(x.sent[1].subject, /2 Dec 2026 to 8 Dec 2026/); assert.deepEqual(x.sent[1].to, ['b@x.com']);
+  assert.equal((await c('POST', '/send', { to: ['b@x.com'], period: 'custom', dates: {} })).code, 400); assert.equal((await c('GET', '/preview?period=schedule')).code, 200);
+});

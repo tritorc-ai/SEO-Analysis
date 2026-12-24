@@ -831,9 +831,9 @@ VIEWS.clarity=function(){const C=S.live.clarity,h=head('Dashboard 11','Microsoft
  <label class="sub">Page contains<br><input value="${cesc(CLQ.q)}" placeholder="/products" onchange="CLQ.q=this.value.trim();CLQ.pg=0;go()"></label></div>
  <div class="card scroll"><table><tr><th>Page</th><th class="n">Sessions</th><th class="n">Rage clicks</th><th class="n">Dead clicks</th><th class="n">Quick-backs</th><th class="n">Excess. scroll</th><th class="n">Script errors</th><th class="n">Scroll depth</th><th class="n">Active time</th></tr>${rows.map(p=>`<tr><td class="w">${cesc(p.path)}</td><td class="n">${num(p.sessions)}</td><td class="n">${clPct(p.rageClicks.sessionsPct,1,3)}</td><td class="n">${clPct(p.deadClicks.sessionsPct,15,25)}</td><td class="n">${clPct(p.quickbacks.sessionsPct,20,35)}</td><td class="n">${clPct(p.excessiveScroll.sessionsPct,2,6)}</td><td class="n">${clPct(p.scriptErrors.sessionsPct,2,6)}</td><td class="n">${p.scrollDepth==null?'N/A':p.scrollDepth.toFixed(1)+'%'}</td><td class="n">${clDur(p.activeTime)}</td></tr>`).join('')||'<tr><td colspan="9" class="sub">No pages match these filters</td></tr>'}</table></div>
  <div class="sub" style="margin-top:8px">${all.length>CLQ.size?`<div class="bar" style="margin:0 0 8px"><button class="b" ${pg?'':'disabled'} onclick="CLQ.pg=${pg-1};go()">&larr; Previous</button><span class="sub">Pages ${num(pg*CLQ.size+1)}&ndash;${num(pg*CLQ.size+rows.length)} of ${num(all.length)} &middot; page ${pg+1} of ${pgs}</span><button class="b" ${pg<pgs-1?'':'disabled'} onclick="CLQ.pg=${pg+1};go()">Next &rarr;</button></div>`:num(all.length)+' pages. '}Percentages are the share of that page&rsquo;s sessions with the behaviour. Pages with few sessions swing wildly, hence the minimum-sessions filter. Open a page&rsquo;s recordings and heatmap in Clarity to see why.</div>`};
-const NAV=[['exec','01','Executive overview'],['cwv','02','Core Web Vitals'],['seo','03','On-page & technical SEO'],['aeo','3a','AEO & GEO'],['search','04','Organic search'],['seochk','05','SEO checklist'],['auto','5a','Automation'],['fixes','5b','Fix reviews'],['medium','06','Medium-wise & ROI reports'],['traffic','07','Traffic & conversions'],['links','08','Backlinks'],['opps','8a','Backlink opportunities'],['pages','09','Page explorer'],['paid','10','Paid advertising'],['clarity','11','Microsoft Clarity'],['email','11a','Email reports'],['connect','12','Connections']];
+const NAV=[['exec','01','Executive overview'],['cwv','02','Core Web Vitals'],['seo','03','On-page & technical SEO'],['aeo','3a','AEO & GEO'],['search','04','Organic search'],['seochk','05','SEO checklist'],['auto','5a','Automation'],['fixes','5b','Fix reviews'],['medium','06','Medium-wise & ROI reports'],['medcost','6a','Cost of medium'],['traffic','07','Traffic & conversions'],['links','08','Backlinks'],['opps','8a','Backlink opportunities'],['pages','09','Page explorer'],['paid','10','Paid advertising'],['clarity','11','Microsoft Clarity'],['email','11a','Email reports'],['connect','12','Connections']];
 const lastSyncTxt=()=>{const v=Object.values(S.dbSync||{}).map(x=>+new Date(x)).filter(Boolean);if(!v.length)return'';const d=new Date(Math.max(...v));return d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})+(d.toDateString()==new Date().toDateString()?'':', '+d.toLocaleDateString('en-IN',{day:'numeric',month:'short'}))};
-function go(v){if(v){VIEW=v;SEL=null}document.body.dataset.view=VIEW;$('#nav').innerHTML=NAV.map(n=>`<button class="nav ${n[0]==VIEW?'on':''}" onclick="go('${n[0]}')"><i>${n[1]}</i>${n[2]}</button>`).join('');if(!window.FIL0)window.FIL0=$('#filters').innerHTML;$('#filters').innerHTML=VIEW=='paid'?pDateCtl():window.FIL0;if(VIEW!='paid'){const s=$('#filters select');if(s)s.value=F.days}$('#filters').style.display=['connect','email','links','pages','cwv','seochk','medium','fixes','auto','clarity'].includes(VIEW)?'none':'inline';
+function go(v){if(v){VIEW=v;SEL=null}document.body.dataset.view=VIEW;$('#nav').innerHTML=NAV.map(n=>`<button class="nav ${n[0]==VIEW?'on':''}" onclick="go('${n[0]}')"><i>${n[1]}</i>${n[2]}</button>`).join('');if(!window.FIL0)window.FIL0=$('#filters').innerHTML;$('#filters').innerHTML=VIEW=='paid'?pDateCtl():window.FIL0;if(VIEW!='paid'){const s=$('#filters select');if(s)s.value=F.days}$('#filters').style.display=['connect','email','medcost','links','pages','cwv','seochk','medium','fixes','auto','clarity'].includes(VIEW)?'none':'inline';
  $('#crumb').textContent='TRITORC / Website / '+NAV.find(n=>n[0]==VIEW)[2]+(S.demo?'':(S.fromDb?(S.snap?' · live data · snapshot taken '+String(S.snap).slice(0,10):' · live data · MongoDB'):' · live data · local cache (backend offline)'))+' · data through '+thru()+(!S.demo&&S.fromDb&&lastSyncTxt()?' · updated '+lastSyncTxt():'');$('#view').innerHTML=VIEWS[VIEW]();if(window.askAfterView)askAfterView()}
 const escH=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),safeGh=u=>/^https:\/\/github\.com\//.test(u||'')?u:'#';
 // ---- Issue log -> website code (read from GitHub through the backend's /api/code; the GitHub token never reaches the browser) ----
@@ -1076,7 +1076,7 @@ function exportPages(){const rows=[...$$('#view table tr')].map(r=>[...r.childre
 function reportParts(only){
  const b=document.body,keepV=VIEW,keepTheme=b.dataset.theme,keepCsel=P().csel,curs=[...new Set((P().rows||[]).map(r=>r.cur).filter(Boolean))].sort(),out=[];
  b.dataset.theme='light';
- NAV.filter(n=>!['connect','email'].includes(n[0])&&(!only||n[0]==only)).flatMap(n=>n[0]=='paid'&&curs.length>1?curs.map(c=>[...n,c]):[n]).forEach(n=>{
+ NAV.filter(n=>!['connect','email','medcost'].includes(n[0])&&(!only||n[0]==only)).flatMap(n=>n[0]=='paid'&&curs.length>1?curs.map(c=>[...n,c]):[n]).forEach(n=>{
   try{if(n[3])P().csel=n[3];go(n[0]);const tp=document.createElement('template');tp.innerHTML=$('#view').innerHTML;
    const h1=tp.content.querySelector('h1');if(h1){const p=h1.previousElementSibling;if(p&&p.classList.contains('sub'))p.remove();h1.remove()}
    tp.content.querySelectorAll('label').forEach(l=>{if(l.querySelector('input,select,textarea'))l.remove()});out.push({n,tpl:tp})}
@@ -1088,7 +1088,7 @@ const rptTitle=n=>n[2]+(n[3]?' · '+n[3]+' accounts':'');
 // Opens the print dialog ("Save as PDF"). Open the dashboard with #report on the address to build the report without the dialog (automated checks).
 function exportPdf(noDialog){
  const b=document.body,keepTheme=b.dataset.theme,old=$('#rpt');if(old)old.remove();b.classList.remove('printing');
- const only=!['connect','email'].includes(VIEW)&&!(location.hash=='#report')?VIEW:null,pageName=only?NAV.find(n=>n[0]==only)[2]:null,parts=reportParts(only),rep=document.createElement('div'),brand=$('#brand img'),when=new Date().toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}),
+ const only=!['connect','email','medcost'].includes(VIEW)&&!(location.hash=='#report')?VIEW:null,pageName=only?NAV.find(n=>n[0]==only)[2]:null,parts=reportParts(only),rep=document.createElement('div'),brand=$('#brand img'),when=new Date().toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}),
   src=S.demo?'demo data':S.fromDb?(S.snap?'snapshot taken '+String(S.snap).slice(0,10):'live data (MongoDB)'):'local cache';
  rep.id='rpt';
  let html=`<div class="rp-cover">${brand?`<img src="${brand.src}" alt="TRITORC" style="height:34px">`:''}<h1>${pageName?pageName+' · ':''}Website performance &amp; SEO report</h1><div class="sub">Generated ${when} · Data through ${thru()} · ${src} · Overview window: last ${F.days} days · Paid page uses its own date range</div></div>`;
@@ -1983,7 +1983,9 @@ async function call(method,path,body){
 function say(id,t,cls){var m=q(id);if(m){m.textContent=t;m.className='msg'+(cls?' '+cls:'')}}
 var plural=function(n){return n+(n===1?' address':' addresses')};
 var sentText=function(r){return'Sent to '+plural(r.sent)+'.'+(r.rejected.length?' Not accepted: '+r.rejected.join(', '):'')};
-var preview=function(k){return API_BASE+'/api/ask-report/preview?period='+k};
+var preview=function(k,a,b){return API_BASE+'/api/ask-report/preview?period='+k+(k==='custom'?'&from='+encodeURIComponent(a)+'&to='+encodeURIComponent(b):'')};
+var opts=function(list,v){return list.map(function(o){return'<option value="'+o[0]+'"'+(String(o[0])===String(v)?' selected':'')+'>'+escH(o[1])+'</option>'}).join('')};
+var dayBefore=function(d){return new Date(Date.parse(d+'T00:00:00Z')-864e5).toISOString().slice(0,10)};
 var notReady='Email is not set up on the server yet, so nothing can be sent. See backend/SETUP_EMAIL.md.';
 
 /* ---- the button and its box ---- */
@@ -1992,26 +1994,30 @@ function openBox(){
   m=document.createElement('div');m.id='emBox';m.className='cm';
   var saved='';try{saved=localStorage.getItem(KEY)||''}catch(e){}
   m.innerHTML='<div class="cmb" role="dialog" aria-modal="true" aria-label="Email the SEO report" style="width:min(520px,100%);height:auto;max-height:88vh"><div class="cmh"><div><b>Email the SEO report</b><div class="sub">A one-page summary with a link to this dashboard, sent from '+escH(ST.from||'the dashboard mailbox')+'</div></div><button class="cmx" type="button" data-x aria-label="Close">&#10005;</button></div>'
-   +'<div class="cmbody" style="padding:14px 18px;display:grid;gap:12px"><label class="sub">Report<select id="emPer" style="display:block;width:100%;margin-top:4px"><option value="month">Last month ('+escH(ST.month)+')</option><option value="30">Last 30 days</option></select></label>'
+   +'<div class="cmbody" style="padding:14px 18px;display:grid;gap:12px"><label class="sub">Report<select id="emPer" style="display:block;width:100%;margin-top:4px">'+opts([['month','Last month ('+ST.month+')'],['week','Last week (Monday to Sunday)'],['7','Last 7 days'],['30','Last 30 days'],['custom','Choose dates']],'month')+'</select></label>'
+   +'<div id="emDates" hidden><div class="f" style="margin:0"><label>From<input type="date" id="emFrom" max="'+dayBefore(ST.today)+'"></label><label>To<input type="date" id="emUpto" max="'+dayBefore(ST.today)+'"></label></div></div>'
    +'<label class="sub">Send to (separate addresses with commas, up to 10)<textarea id="emTo" rows="3" style="display:block;width:100%;margin-top:4px" placeholder="name@tritorc.com, other@tritorc.com">'+escH(saved)+'</textarea></label><div class="msg" id="emBoxMsg" role="status"></div></div>'
    +'<div class="cmf"><button class="b pri" type="button" id="emGo"'+(ST.mailReady?'':' disabled')+'>Send report</button><button class="b" type="button" id="emPrev">Preview</button><span class="grow" style="flex:1"></span><button class="b" type="button" data-x>Close</button></div></div>';
   document.body.appendChild(m);
   var shut=function(){m.remove();q('#emBtn').focus()};
   m.onclick=function(e){if(e.target===m||e.target.closest('[data-x]'))shut()};
   m.onkeydown=function(e){if(e.key==='Escape')shut()};
-  q('#emPrev').onclick=function(){window.open(preview(q('#emPer').value),'_blank','noopener')};
+  q('#emPer').onchange=function(){q('#emDates').hidden=this.value!=='custom'};
+  var noDates=function(){if(q('#emPer').value!=='custom'||(q('#emFrom').value&&q('#emUpto').value))return false;say('#emBoxMsg','Choose both a from date and a to date.','err');return true};
+  q('#emPrev').onclick=function(){if(!noDates())window.open(preview(q('#emPer').value,q('#emFrom').value,q('#emUpto').value),'_blank','noopener')};
   if(!ST.mailReady)say('#emBoxMsg',notReady,'err');
   q('#emGo').onclick=async function(){
     var b=this,to=q('#emTo').value.split(/[\s,;]+/).filter(Boolean);
     if(!to.length)return say('#emBoxMsg','Add at least one email address.','err');
+    if(noDates())return;
     b.disabled=true;say('#emBoxMsg','Sending\u2026');
-    try{var r=await call('POST','/send',{to:to,period:q('#emPer').value});try{localStorage.setItem(KEY,to.join(', '))}catch(e){}say('#emBoxMsg',sentText(r),r.rejected.length?'err':'ok')}
+    try{var r=await call('POST','/send',{to:to,period:q('#emPer').value,dates:{from:q('#emFrom').value,to:q('#emUpto').value}});try{localStorage.setItem(KEY,to.join(', '))}catch(e){}say('#emBoxMsg',sentText(r),r.rejected.length?'err':'ok')}
     catch(e){say('#emBoxMsg',e.message,'err')}
     b.disabled=false};
   q('#emTo').focus()}
 
 /* ---- the Email reports page ---- */
-VIEWS.email=function(){return head('Reports','Email reports','Choose who gets the monthly SEO report by email.')+'<div id="emPage"><div class="sub">Loading\u2026</div></div>'};
+VIEWS.email=function(){return head('Reports','Email reports','Choose who gets the SEO report by email, when it goes out and which dates it covers.')+'<div id="emPage"><div class="sub">Loading\u2026</div></div>'};
 function draw(){
   var box=q('#emPage');if(!box)return;
   if(!ST){box.innerHTML='<div class="note">Email reports need the dashboard server. Open the dashboard through its normal address and sign in.</div>';return}
@@ -2019,16 +2025,31 @@ function draw(){
   var any=ST.recipients.some(function(r){return r.monthly});
   box.innerHTML=(ST.mailReady?'':'<div class="note" style="color:var(--bad)">'+notReady+' You can still add addresses.</div>')
    +'<div class="g2"><div class="card"><b>Who gets the report</b><div class="sub">Up to 20 addresses. Nothing is sent while nobody is ticked.</div>'
-   +(ST.recipients.length?'<div class="scroll"><table style="margin-top:8px"><thead><tr><th>Email</th><th>Monthly report</th><th></th></tr></thead><tbody>'+ST.recipients.map(function(r,i){return'<tr><td style="white-space:normal;overflow-wrap:anywhere">'+escH(r.email)+'</td><td><input type="checkbox" data-tick="'+i+'" aria-label="Monthly report for '+escH(r.email)+'"'+(r.monthly?' checked':'')+'></td><td class="n"><button class="b" type="button" data-del="'+i+'" aria-label="Remove '+escH(r.email)+'">Remove</button></td></tr>'}).join('')+'</tbody></table></div>':'<p>No addresses yet. Add one below.</p>')
+   +(ST.recipients.length?'<div class="scroll"><table style="margin-top:8px"><thead><tr><th>Email</th><th>Automatic report</th><th></th></tr></thead><tbody>'+ST.recipients.map(function(r,i){return'<tr><td style="white-space:normal;overflow-wrap:anywhere">'+escH(r.email)+'</td><td><input type="checkbox" data-tick="'+i+'" aria-label="Automatic report for '+escH(r.email)+'"'+(r.monthly?' checked':'')+'></td><td class="n"><button class="b" type="button" data-del="'+i+'" aria-label="Remove '+escH(r.email)+'">Remove</button></td></tr>'}).join('')+'</tbody></table></div>':'<p>No addresses yet. Add one below.</p>')
    +'<form id="emAdd" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><input id="emNew" inputmode="email" aria-label="Email addresses to add" placeholder="name@tritorc.com (several with commas)" style="flex:1;min-width:200px"><button class="b pri">Add</button></form><div class="msg" id="emMsg" role="status"></div></div>'
-   +'<div class="card"><b>When it goes out</b><p style="margin:8px 0">On the <b>1st of every month at 10 am India time</b>, with last month\'s figures. Next: <b>'+escH(ST.next)+'</b>.</p><div class="sub">Sent from '+escH(ST.from||'(not set up yet)')+'. If the server was off, it catches up on the 2nd or 3rd.</div>'
+   +'<div class="card"><b>When it goes out</b><p style="margin:8px 0">'+(ST.next?'Next: <b>'+escH(ST.next)+'</b>'+(any?'':' (nobody is ticked, so nothing will be sent)')+'.<br>It will cover <b>'+escH(ST.nextCovers)+'</b>.':'<b>No automatic report is planned.</b> '+(ST.schedule.on?'The chosen date has passed.':'It is switched off.'))+'</p>'
+   +'<form id="emSch"><label class="sub" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="esOn"'+(ST.schedule.on?' checked':'')+'>Send the report automatically</label><div class="f">'
+   +'<label>How often<select id="esFreq">'+opts([['daily','Every day'],['weekly','Every week'],['monthly','Every month'],['once','Once, on a date']],ST.schedule.freq)+'</select></label>'
+   +'<label data-f="weekly">Day<select id="esWd">'+opts([[1,'Monday'],[2,'Tuesday'],[3,'Wednesday'],[4,'Thursday'],[5,'Friday'],[6,'Saturday'],[0,'Sunday']],ST.schedule.weekday==null?1:ST.schedule.weekday)+'</select></label>'
+   +'<label data-f="monthly">Day of the month<select id="esDom">'+opts(Array.from({length:31},function(x,i){return[i+1,i===30?'Last day of the month':i+1]}),ST.schedule.dom||1)+'</select></label>'
+   +'<label data-f="once">Date<input type="date" id="esDate" min="'+escH(ST.today)+'" value="'+escH(ST.schedule.date||'')+'"></label>'
+   +'<label>Time (India)<input type="time" id="esTime" required value="'+escH(ST.schedule.time)+'"></label>'
+   +'<label>Dates in the report<select id="esRange">'+opts([['7','Last 7 days'],['week','Last week (Monday to Sunday)'],['30','Last 30 days'],['month','Last month'],['custom','Choose dates']],ST.schedule.range)+'</select></label>'
+   +'<label data-r="custom">From<input type="date" id="esFrom" value="'+escH(ST.schedule.from||'')+'"></label><label data-r="custom">To<input type="date" id="esTo" value="'+escH(ST.schedule.to||'')+'"></label></div>'
+   +'<div class="sub" id="esHint" hidden>Your own dates can be used with \u201cOnce, on a date\u201d only. A repeating report would send the same dates every time.</div>'
+   +'<button class="b pri">Save schedule</button><div class="msg" id="esMsg" role="status"></div></form><div class="sub" style="margin-top:8px">Sent from '+escH(ST.from||'(not set up yet)')+'. Google\u2019s search figures are two to three days behind, so the newest days can still rise.</div>'
    +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="b" type="button" id="emPagePrev">Preview the email</button><button class="b" type="button" id="emTest"'+(ST.mailReady&&any?'':' disabled')+'>Send a test now</button></div><div class="msg" id="emTestMsg" role="status"></div></div></div>'
    +'<div class="h">Recently sent</div><div class="card scroll"><table><thead><tr><th>When</th><th>What</th><th>By</th><th>Result</th></tr></thead><tbody>'+(ST.recent.map(function(r){return'<tr><td>'+escH(new Date(r.at).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}))+'</td><td>'+escH(r.what)+'</td><td>'+escH(r.by||'')+'</td><td style="white-space:normal">'+(r.status==='sent'?'<span class="up">Sent to '+plural(r.to)+'</span>':r.status==='failed'?'<span class="dn">Failed: '+escH(r.error||'')+'</span>':'Sending, or stopped part-way')+'</td></tr>'}).join('')||'<tr><td colspan="4" class="sub">Nothing sent yet</td></tr>')+'</tbody></table></div>';
   var change=async function(method,body,ok){try{ST=await call(method,'/recipients',body);draw();say('#emMsg',ok,'ok');return true}catch(e){draw();say('#emMsg',e.message,'err');return false}};
   q('#emAdd').onsubmit=async function(e){e.preventDefault();var v=q('#emNew').value;if(!await change('POST',{emails:v},'Saved.')){q('#emNew').value=v;q('#emNew').focus()}};
   box.querySelectorAll('[data-tick]').forEach(function(c){c.onchange=function(){change('PATCH',{email:ST.recipients[+c.dataset.tick].email,monthly:c.checked},'Saved.')}});
   box.querySelectorAll('[data-del]').forEach(function(b){b.onclick=function(){var m=ST.recipients[+b.dataset.del].email;if(confirm('Remove '+m+' from the list?'))change('DELETE',{email:m},'Removed.')}});
-  q('#emPagePrev').onclick=function(){window.open(preview('month'),'_blank','noopener')};
+  var shown=function(){var f=q('#esFreq').value,c=q('#esRange').value==='custom';box.querySelectorAll('[data-f]').forEach(function(l){l.style.display=l.dataset.f===f?'':'none'});box.querySelectorAll('[data-r]').forEach(function(l){l.style.display=c?'':'none'});q('#esHint').hidden=!(c&&f!=='once')};
+  q('#esFreq').onchange=q('#esRange').onchange=shown;shown();
+  q('#emSch').onsubmit=async function(e){e.preventDefault();var b=this.querySelector('button');b.disabled=true;say('#esMsg','Saving\u2026');
+    try{ST=await call('PUT','/schedule',{on:q('#esOn').checked,freq:q('#esFreq').value,weekday:+q('#esWd').value,dom:+q('#esDom').value,date:q('#esDate').value,time:q('#esTime').value,range:q('#esRange').value,from:q('#esFrom').value,to:q('#esTo').value});draw();say('#esMsg',ST.next?'Saved. Next: '+ST.next+'.':'Saved. No automatic report will go out.','ok')}
+    catch(x){b.disabled=false;say('#esMsg',x.message,'err')}};
+  q('#emPagePrev').onclick=function(){window.open(preview('schedule'),'_blank','noopener')};
   q('#emTest').onclick=async function(){
     var to=ST.recipients.filter(function(r){return r.monthly});if(!confirm('Send a test email now to '+plural(to.length)+'?\n\n'+to.map(function(r){return r.email}).join('\n')))return;
     this.disabled=true;say('#emTestMsg','Sending\u2026');var t,c;
@@ -2039,6 +2060,45 @@ var prev=window.askAfterView;
 window.askAfterView=function(){if(prev)prev();if(VIEW==='email')load().then(draw)};
 q('#emBtn').onclick=function(){load().then(function(){if(ST&&ST.canEdit)openBox()})};
 load();
+})();
+</script>
+<script>
+/* ===== Cost of medium: cost per outreach, click and message on Email, WhatsApp, SMS and Meta (server: backend/src/mediumcost.js). A figure nobody entered is shown as "Not entered", never as 0. ===== */
+(function(){
+'use strict';
+var D=null,PER='1',MON='',q=function(s){return document.querySelector(s)},MED=[['email','Email'],['whatsapp','WhatsApp'],['sms','SMS'],['meta','Meta ads']],COL=[['cost','Cost (\u20b9)'],['outreach','People reached'],['messages','Messages'],['clicks','Clicks']],RATE=[['outreach','Per outreach'],['clicks','Per click'],['messages','Per message']];
+var mName=function(m){return new Date(m+'-01T00:00:00Z').toLocaleDateString('en-GB',{month:'long',year:'numeric',timeZone:'UTC'})};
+var shift=function(m,n){var d=new Date(m+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);return d.toISOString().slice(0,7)};
+var rs=function(v){return'\u20b9'+v.toLocaleString('en-IN',v<100?{minimumFractionDigits:2,maximumFractionDigits:2}:{maximumFractionDigits:0})};
+var none=function(m){return'<span class="sub">'+(m==='meta'?'Not available':'Not entered')+'</span>'};
+async function call(method,path,body){
+  var r,j=null;try{r=await fetch(API_BASE+'/api/ask-cost'+path,{method:method,credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined})}catch(e){throw new Error('Could not reach the dashboard server. Check your connection and try again.')}
+  try{j=await r.json()}catch(e){throw new Error(r.redirected||r.status==401?'Your sign-in has expired. Reload the page and sign in again.':'The server sent an unexpected answer (status '+r.status+').')}
+  if(!r.ok)throw new Error((j&&j.error)||'Request failed (status '+r.status+')');return j}
+var val=function(x,m,k){return x[m]&&x[m][k]!=null?x[m][k]:null};
+/* over several months a rate uses only the months that have both numbers */
+function rate(m,k){var c=0,n=0,used=0;D.months.forEach(function(x){var a=val(x,m,'cost'),b=val(x,m,k);if(a!=null&&b!=null){c+=a;n+=b;used++}});return{v:used&&n>0?c/n:null,used:used,zero:used>0&&n===0}}
+function total(m,k){var t=0,u=0;D.months.forEach(function(x){var v=val(x,m,k);if(v!=null){t+=v;u++}});return{v:u?t:null,used:u}}
+var part=function(u){return u&&u<D.months.length?'<div class="sub">'+u+' of '+D.months.length+' months</div>':''};
+VIEWS.medcost=function(){return head('Reports','Cost of medium','What one outreach, one click and one message cost on Email, WhatsApp, SMS and Meta, side by side.')+'<div id="mcPage"><div class="sub">Loading\u2026</div></div>'};
+function draw(msg){
+  var b=q('#mcPage');if(!b||!D)return;var one=D.months.length===1,last=D.months[D.months.length-1].month,opt=[];for(var i=0;i<13;i++)opt.push(shift(D.thisMonth,-i));
+  var best={};RATE.forEach(function(r){var v=MED.map(function(m){return rate(m[0],r[0]).v}).filter(function(x){return x!=null});best[r[0]]=v.length>1?Math.min.apply(null,v):null});
+  b.innerHTML='<div class="fbar" style="margin-top:0"><label class="sub">Show<br><select id="mcPer">'+[['1','One month'],['3','3 months'],['6','6 months'],['12','12 months']].map(function(o){return'<option value="'+o[0]+'"'+(o[0]===PER?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select></label> <label class="sub">'+(one?'Month':'Up to')+'<br><select id="mcMon">'+opt.map(function(m){return'<option value="'+m+'"'+(m===last?' selected':'')+'>'+mName(m)+(m===D.thisMonth?' (so far)':'')+'</option>'}).join('')+'</select></label></div>'
+   +D.notes.map(function(n){return'<div class="note">'+escH(n)+'</div>'}).join('')
+   +'<div class="card scroll"><table><thead><tr><th>Medium</th>'+RATE.map(function(r){return'<th class="n">'+r[1]+'</th>'}).join('')+COL.map(function(c,i){return'<th class="n">'+(i?c[1]:'Total cost')+'</th>'}).join('')+'</tr></thead><tbody>'+MED.map(function(m){return'<tr><td><b>'+m[1]+'</b></td>'
+     +RATE.map(function(r){var x=rate(m[0],r[0]);return'<td class="n">'+(x.v!=null?'<b>'+rs(x.v)+'</b>'+(x.v===best[r[0]]?'<div class="sub up">lowest</div>':'')+part(x.used):x.zero?'<span class="sub">None recorded</span>':none(m[0]))+'</td>'}).join('')
+     +COL.map(function(c){var t=total(m[0],c[0]);return'<td class="n">'+(t.v==null?none(m[0]):(c[0]==='cost'?rs(t.v):num(t.v))+part(t.used))+'</td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div>'
+   +'<div class="sub" style="margin-top:8px"><b>Per outreach</b> = cost \u00f7 people reached. <b>Per click</b> = cost \u00f7 link clicks. <b>Per message</b> = cost \u00f7 messages sent. For Meta, a message is a chat someone started from an ad, and people reached is added up day by day and campaign by campaign, so one person can count more than once. Meta chat counts are kept only since this page was added; months without them show \u201cNot available\u201d. Meta spend is in rupees at the latest exchange rate.</div>'
+   +(one&&D.canEdit?'<div class="h">Enter numbers for '+mName(last)+'</div><form class="card" id="mcForm"><div class="scroll"><table><thead><tr><th>Medium</th>'+COL.map(function(c){return'<th>'+(c[0]==='messages'?'Messages sent':c[1])+'</th>'}).join('')+'</tr></thead><tbody>'+MED.slice(0,3).map(function(m){return'<tr><td><b>'+m[1]+'</b></td>'+COL.map(function(c){var v=val(D.months[0],m[0],c[0]);return'<td><input inputmode="decimal" data-m="'+m[0]+'" data-c="'+c[0]+'" aria-label="'+m[1]+', '+c[1]+'" placeholder="Not entered" value="'+(v==null?'':v)+'" style="width:130px"></td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div><div class="sub" style="margin:8px 0">Take these from your email, WhatsApp and SMS provider. Leave a box empty if you do not know the number. Meta fills itself in.</div><button class="b pri">Save</button><div class="msg" id="mcMsg" role="status"></div></form>':D.canEdit?'<div class="note">To enter numbers, set \u201cShow\u201d to One month.</div>':'<div class="note">Administrators and editors enter the Email, WhatsApp and SMS numbers.</div>');
+  q('#mcPer').onchange=function(){PER=this.value;load()};q('#mcMon').onchange=function(){MON=this.value;load()};
+  if(msg){q('#mcMsg').textContent=msg;q('#mcMsg').className='msg ok'}
+  if(q('#mcForm'))q('#mcForm').onsubmit=async function(e){e.preventDefault();var o={month:last},btn=this.querySelector('button'),m=q('#mcMsg');MED.slice(0,3).forEach(function(x){o[x[0]]={}});this.querySelectorAll('[data-m]').forEach(function(i){o[i.dataset.m][i.dataset.c]=i.value.trim()});
+    btn.disabled=true;m.className='msg';m.textContent='Saving\u2026';try{await call('PUT','',o);await load('Saved.')}catch(x){btn.disabled=false;m.className='msg err';m.textContent=x.message}}}
+var seq=0;
+async function load(msg){var my=++seq,to=MON,p='';if(to)p='?from='+shift(to,1-PER)+'&to='+to;else if(PER!=='1'){to=D.thisMonth;p='?from='+shift(to,1-PER)+'&to='+to}
+  try{var d=await call('GET',p);if(my!==seq)return;D=d;draw(msg)}catch(e){var b=q('#mcPage');if(my===seq&&b)b.innerHTML='<div class="note">'+escH(e.message)+'</div>'}}
+var prev=window.askAfterView;window.askAfterView=function(){if(prev)prev();if(VIEW==='medcost')load()};
 })();
 </script>
 <script>fetch("/auth/me",{credentials:"same-origin"}).then(r=>r.ok?r.json():null).then(m=>{if(!m)return;window.ME=m;const e=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));const ini=m.name.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";document.getElementById("usr").innerHTML='<div class="u"><div class="h"><div class="av">'+e(ini)+'</div><div style="min-width:0"><div class="nm">'+e(m.name)+'</div><div class="rl">'+(m.designation?e(m.designation)+" · ":"")+'<i>'+e(m.role)+'</i></div></div></div><div class="bt">'+(m.role==="admin"?'<a class="adm" href="/auth/admin">Manage users</a>':"")+'<a href="/auth/change-password">Password</a><form method="post" action="/auth/logout"><button type="submit">Sign out</button></form></div></div>'}).catch(()=>{})</script>

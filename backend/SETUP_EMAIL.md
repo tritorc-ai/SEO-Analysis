@@ -3,7 +3,7 @@
 Sends the SEO report from your own Outlook mailbox (the address in `SMTP_USER`) through Outlook / Microsoft 365 with normal SMTP.
 
 - **Email report** button (top bar): sends the report now to up to 10 addresses.
-- **Email reports** page: the saved list (up to 20 addresses). Everyone ticked gets last month's report on the 1st at 10 am India time. If the server was off, it catches up on the 2nd or 3rd. A failed send is tried again every hour, up to 6 times.
+- **Email reports** page: the saved list (up to 20 addresses). Everyone ticked gets the report automatically. Under **When it goes out** an administrator or editor chooses how often (every day, week or month, or once on a date), the day and time (India time) and which dates the report covers. Until someone changes it: last month's report, on the 1st at 10 am. If the server was off, a missed report still goes out within 12 hours (daily), 2 days (weekly) or 3 days (monthly, once). A failed send is tried again every hour, up to 6 times.
 
 Only administrators and editors can see the list, change it or send.
 
@@ -48,4 +48,4 @@ Open **Email reports**, add your own address, press **Preview the email**, then 
 
 ## Where things are kept
 
-MongoDB collections `report_recipients` (the list) and `report_sends` (history, and the record that stops the same month going out twice). Tests: `npm test` in `backend/`; they use a local fake mail server and never send real email.
+MongoDB collections `report_recipients` (the list) and `report_sends` (history, and the record that stops the same report going out twice) and `report_settings` (the schedule). Tests: `npm test` in `backend/`; they use a local fake mail server and never send real email.

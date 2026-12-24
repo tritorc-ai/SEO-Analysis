@@ -16,7 +16,7 @@ async function j(f, url, opt) {
 }
 const row = (platform, o) => ({ platform, cid: String(o.cid ?? ''), date: o.date, account: o.account, campaign: o.campaign || '(unnamed)', type: o.type || null, currency: o.currency || null,
   impressions: num(o.impressions), clicks: num(o.clicks), spend: num(o.spend), reach: o.reach == null ? null : num(o.reach), landing_page_views: o.lpv == null ? null : num(o.lpv),
-  conversions: num(o.conversions), lead_form_submissions: num(o.forms) });
+  conversions: num(o.conversions), lead_form_submissions: num(o.forms), ...(o.messages == null ? {} : { messages: num(o.messages) }) });
 
 /* ---------- Meta (Marketing API insights, campaign level, daily) ---------- */
 export async function fetchMeta(c, from, to, f = fetch) {
@@ -32,7 +32,8 @@ export async function fetchMeta(c, from, to, f = fetch) {
       for (const r of d.data || []) {
         const A = (t) => num((r.actions || []).find((z) => z.action_type === t)?.value);
         out.push(row('meta', { cid: r.campaign_id, date: r.date_start, account: `${r.account_name || 'Meta'} · act_${id}`, campaign: r.campaign_name, type: r.objective, currency: r.account_currency,
-          impressions: r.impressions, reach: r.reach, clicks: r.inline_link_clicks ?? r.clicks, spend: r.spend, lpv: A('landing_page_view'), forms: A('onsite_conversion.lead_grouped'), conversions: A('lead') }));
+          impressions: r.impressions, reach: r.reach, clicks: r.inline_link_clicks ?? r.clicks, spend: r.spend, lpv: A('landing_page_view'), forms: A('onsite_conversion.lead_grouped'), conversions: A('lead'),
+          messages: A('onsite_conversion.messaging_conversation_started_7d') }));   // chats started from an ad (WhatsApp, Messenger, Instagram)
       }
       url = d.paging?.next || null;
     }

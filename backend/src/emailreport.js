@@ -1,24 +1,23 @@
-// The SEO report by email: the summary itself, the saved recipients, "send now", and the automatic send on the 1st of the month.
+// The SEO report by email: the summary itself, the saved recipients, "send now", and the automatic send on the days an admin or editor chose (schedule.js).
 // Figures come from the same calculations Ask Claude uses (ask.js runTool), so they match the dashboard. Setup: SETUP_EMAIL.md.
 // Routes live under /api/ask-report because nginx's "location /api/ask" (a prefix) already adds who is signed in for those paths.
 import { EMAIL_RE, MailError, mailConfig, mailReady, sendMail } from './mailer.js';
 import { reportHtml, reportText, n0, n1 } from './emailhtml.js';
+import { checkDates, cleanSchedule, datesOf, describe, describeDates, dueSlot, nextSlot, slotText, today } from './schedule.js';
 export { reportHtml };
 
-export const MAX_RECIPIENTS = 20, MAX_NOW = 10, SEND_HOUR = 10;     // 10 am India time
-const RETRY_MS = 60 * 60e3, MAX_TRIES = 6;                            // a failed monthly send is tried again hourly, not every tick (repeated bad sign-ins can lock a mailbox)
+export const MAX_RECIPIENTS = 20, MAX_NOW = 10;
+export const DEFAULT_SCHEDULE = { on: true, freq: 'monthly', dom: 1, time: '10:00', range: 'month' };   // until someone changes it: the 1st at 10 am India time, last month
+const RETRY_MS = 60 * 60e3, MAX_TRIES = 6;                            // a failed automatic send is tried again hourly, not every tick (repeated bad sign-ins can lock a mailbox)
 const err = (status, m) => Object.assign(new Error(m), { status });
 const iso = (d) => d.toISOString().slice(0, 10), shift = (s, n) => iso(new Date(Date.parse(s + 'T00:00:00Z') + n * 864e5));
 const nice = (s, o = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(s + 'T00:00:00Z').toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' });
-const ist = (now) => { const d = new Date(now.getTime() + 330 * 60e3); return { day: iso(d), dom: d.getUTCDate(), hour: d.getUTCHours() }; };
 
-/** "month" = last full calendar month against the month before; "30" = the 30 days to yesterday against the 30 before. */
-export function periodOf(kind, now) {
-  const today = ist(now).day;
-  if (kind === '30') { const to = shift(today, -1), from = shift(to, -29); return { kind, from, to, prev: { from: shift(from, -30), to: shift(from, -1) }, label: nice(from) + ' to ' + nice(to), versus: 'the 30 days before' }; }
-  const [y, m] = today.split('-').map(Number), at = (k, d) => iso(new Date(Date.UTC(y, m - 1 + k, d)));
-  const from = at(-1, 1), to = at(0, 0), pf = at(-2, 1);
-  return { kind: 'month', from, to, prev: { from: pf, to: at(-1, 0) }, label: nice(from, { month: 'long', year: 'numeric' }), versus: nice(pf, { month: 'long', year: 'numeric' }) };
+/** The dates of a report and of the time before it. kind: month, week, 7, 30 or custom (with from and to). */
+export function periodOf(kind, now, from, to) {
+  const d = datesOf(kind, now, from, to), days = Math.round((Date.parse(d.to) - Date.parse(d.from)) / 864e5) + 1, prev = { from: d.prevFrom, to: d.prevTo };
+  if (kind === 'month') return { kind, from: d.from, to: d.to, prev, label: nice(d.from, { month: 'long', year: 'numeric' }), versus: nice(prev.from, { month: 'long', year: 'numeric' }) };
+  return { kind, from: d.from, to: d.to, prev, label: d.from === d.to ? nice(d.from) : nice(d.from) + ' to ' + nice(d.to), versus: kind === 'week' ? 'the week before' : days === 1 ? 'the day before' : 'the ' + days + ' days before' };
 }
 
 // key, label, format, kind of change, short name when it is also a headline tile: % = percent, pt = difference in points, pos = difference in rank (lower is better)
@@ -94,27 +93,31 @@ export function parseEmails(v, max) {
 
 export function createEmailReport({ getDb, getState, runTool, identity, siteId = 'tritorc', env = process.env, now = () => new Date(), send = sendMail }) {
   const url = (env.DASHBOARD_URL || 'https://seodashboard.tritorc.com').replace(/\/+$/, '');
+  const settings = async () => (await getDb()).collection('report_settings');
   const people = async () => (await getDb()).collection('report_recipients'), logs = async () => (await getDb()).collection('report_sends');
   const id = (email) => siteId + ':' + email, clean = (r) => ({ email: r.email, monthly: r.monthly !== false });
   const recipients = async () => (await (await people()).find({ siteId }).sort({ addedAt: 1 }).toArray()).map(clean);
 
-  async function build(kind, test) {
-    const d = await reportData(await getState(), runTool, periodOf(kind, now()));
+  async function schedule() { const [d] = await (await settings()).find({ _id: siteId + ':schedule' }).toArray(); return d ? { s: d.schedule, savedAt: d.savedAt, by: d.by } : { s: DEFAULT_SCHEDULE, savedAt: 0, by: '' }; }
+
+  async function build(period, test) {
+    const d = await reportData(await getState(), runTool, period);
     return { data: d, subject: (test ? '[Test] ' : '') + 'TRITORC website SEO report · ' + d.period.label, html: reportHtml(d, url), text: reportText(d, url) };
   }
-  async function deliver(kind, to, what, by, test) {
-    const m = await build(kind, test); if (!m.data.hasData) throw err(409, 'There is no data for ' + m.data.period.label + ' yet, so nothing was sent.');
+  async function deliver(period, to, what, by, test) {
+    const m = await build(period, test); if (!m.data.hasData) throw err(409, 'There is no data for ' + m.data.period.label + ' yet, so nothing was sent.');
     const r = await send({ to, subject: m.subject, html: m.html, text: m.text }, env), sent = to.length - r.rejected.length;
     await (await logs()).insertOne({ siteId, kind: test ? 'test' : 'manual', status: 'sent', what: what + ' · ' + m.data.period.label, at: now(), to: sent, by }).catch((e) => console.error('report log:', e.message));   // the email has gone: a log problem must not look like a failed send
     return { sent, rejected: r.rejected };
   }
 
-  /** The automatic send. Safe to call often and from several servers: the month's record is claimed in the database before anything is sent. */
+  /** The automatic send. Safe to call often and from several servers: the record of this planned time is claimed in the database before anything is sent. */
   async function tick() {
-    const t = ist(now()); if (!(mailReady(env) && ((t.dom === 1 && t.hour >= SEND_HOUR) || t.dom === 2 || t.dom === 3))) return 'not due';   // the 2nd and 3rd catch up after an outage
+    if (!mailReady(env)) return 'not due';
+    const { s, savedAt } = await schedule(), slot = dueSlot(s, now(), savedAt); if (slot == null) return 'not due';
     const to = (await recipients()).filter((r) => r.monthly).map((r) => r.email); if (!to.length) return 'nobody';
-    const p = periodOf('month', now()), key = siteId + ':monthly:' + p.from.slice(0, 7), col = await logs(), at = now();
-    const base = { siteId, kind: 'monthly', what: 'Monthly report · ' + p.label };
+    const p = periodOf(s.range, new Date(slot), s.from, s.to), key = siteId + ':auto:' + new Date(slot).toISOString(), col = await logs(), at = now();   // dates count from the planned time, also when it goes out late
+    const base = { siteId, kind: 'monthly', what: 'Automatic report · ' + p.label };
     try { await col.insertOne({ _id: key, ...base, status: 'sending', at, tries: 1, to: 0, by: 'automatic' }); }
     catch (e) {
       if (e.code !== 11000) throw e;
@@ -122,12 +125,12 @@ export function createEmailReport({ getDb, getState, runTool, identity, siteId =
       if (!r.modifiedCount) return 'done';                         // sent, being sent, or waiting for the next try. A crash in mid-send stays "sending": better one missed email than two
     }
     try {
-      const m = await build('month'); if (!m.data.hasData) throw err(409, 'No data for ' + p.label + ' yet');
+      const m = await build(p); if (!m.data.hasData) throw err(409, 'No data for ' + p.label + ' yet');
       const r = await send({ to, subject: m.subject, html: m.html, text: m.text }, env);
       await col.updateOne({ _id: key }, { $set: { status: 'sent', at: now(), to: to.length - r.rejected.length }, $unset: { error: '' } }); return 'sent';
     } catch (e) { await col.updateOne({ _id: key, status: 'sending' }, { $set: { status: 'failed', at: now(), error: String(e.message).slice(0, 300) } }); return 'failed'; }
   }
-  function start() { const run = () => tick().catch((e) => console.error(new Date().toISOString(), 'monthly report:', e.message)); setTimeout(run, 90_000).unref(); setInterval(run, 10 * 60e3).unref(); }
+  function start() { const run = () => tick().catch((e) => console.error(new Date().toISOString(), 'automatic report:', e.message)); setTimeout(run, 90_000).unref(); setInterval(run, 60e3).unref(); }
 
   /* ---------- HTTP ---------- */
   const reply = (res, code, o) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); return true; };
@@ -137,11 +140,14 @@ export function createEmailReport({ getDb, getState, runTool, identity, siteId =
     try { const j = JSON.parse(Buffer.concat(ch).toString() || '{}'); if (j && typeof j === 'object') return j; } catch { /* below */ } throw err(400, 'Bad request');
   }
   const sameOrigin = (req) => { const o = req.headers.origin; if (!o) return true; try { return new URL(o).host === req.headers.host; } catch { return false; } };
-  const kindOf = (v) => (v === '30' ? '30' : 'month');
-  function nextSend() { const t = ist(now()), [y, m] = t.day.split('-').map(Number); return nice(iso(new Date(Date.UTC(y, t.dom === 1 && t.hour < SEND_HOUR ? m - 1 : m, 1)))); }
+  const pick = (o) => { const k = String(o.period || 'month'); if (k === 'custom') { const d = checkDates(o.from, o.to, shift(today(now()), -1)); return periodOf(k, now(), d.from, d.to); } return periodOf(['7', '30', 'week'].includes(k) ? k : 'month', now()); };
+  // what the next automatic report will cover; without a next one, what the schedule means today
+  async function planned() { const { s } = await schedule(), n = nextSlot(s, now()); return periodOf(s.range, n == null ? now() : new Date(n), s.from, s.to); }
+  // a test or preview shows the dates the schedule means today, unless other dates are asked for
+  async function testDates(j) { if (j.period && j.period !== 'schedule') return j; const { s } = await schedule(); return s.range === 'custom' ? { period: 'custom', from: s.from, to: s.to < today(now()) ? s.to : shift(today(now()), -1) } : { period: s.range }; }
   async function status() {
-    const rows = await (await logs()).find({ siteId }).sort({ at: -1 }).limit(10).toArray();
-    return { canEdit: true, mailReady: mailReady(env), from: mailConfig(env).from, next: nextSend(), month: periodOf('month', now()).label, recipients: await recipients(), recent: rows.map((r) => ({ at: r.at, what: r.what, kind: r.kind, status: r.status, to: r.to, by: r.by, error: r.error })) };
+    const rows = await (await logs()).find({ siteId }).sort({ at: -1 }).limit(10).toArray(), { s, by } = await schedule(), next = nextSlot(s, now());
+    return { canEdit: true, mailReady: mailReady(env), from: mailConfig(env).from, schedule: s, scheduleBy: by, when: describe(s), covers: describeDates(s), next: next == null ? null : slotText(next), nextCovers: next == null ? null : (await planned()).label, today: today(now()), month: periodOf('month', now()).label, recipients: await recipients(), recent: rows.map((r) => ({ at: r.at, what: r.what, kind: r.kind, status: r.status, to: r.to, by: r.by, error: r.error })) };
   }
 
   async function handle(req, res, u) {
@@ -151,7 +157,7 @@ export function createEmailReport({ getDb, getState, runTool, identity, siteId =
       if (p === '/api/ask-report' && m === 'GET') return reply(res, 200, can ? await status() : { canEdit: false, signedIn: who.signedIn });
       if (!can) throw err(403, who.signedIn ? 'Only administrators and editors can do this.' : 'Open the dashboard through its normal address and sign in first.');
       if (m !== 'GET' && !sameOrigin(req)) throw err(403, 'Request blocked (it did not come from the dashboard page).');
-      if (p === '/api/ask-report/preview' && m === 'GET') { const x = await build(kindOf(u.searchParams.get('period'))); res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" }); res.end(x.html); return true; }
+      if (p === '/api/ask-report/preview' && m === 'GET') { const x = await build(pick(await testDates(Object.fromEntries(u.searchParams)))); res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" }); res.end(x.html); return true; }
       if (p === '/api/ask-report/recipients' && ['POST', 'PATCH', 'DELETE'].includes(m)) {
         const j = await body(req), col = await people();
         if (m === 'POST') {
@@ -161,10 +167,15 @@ export function createEmailReport({ getDb, getState, runTool, identity, siteId =
         } else { const [email] = parseEmails([j.email], 1); if (m === 'DELETE') await col.deleteOne({ _id: id(email) }); else await col.updateOne({ _id: id(email) }, { $set: { monthly: !!j.monthly } }); }
         return reply(res, 200, await status());
       }
-      if (p === '/api/ask-report/send' && m === 'POST') { const j = await body(req); return reply(res, 200, await deliver(kindOf(j.period), parseEmails(j.to, MAX_NOW), 'Report sent by hand', who.id, false)); }
+      if (p === '/api/ask-report/schedule' && m === 'PUT') {
+        const s = cleanSchedule(await body(req), now());
+        await (await settings()).updateOne({ _id: siteId + ':schedule' }, { $set: { siteId, schedule: s, savedAt: now(), by: who.id } }, { upsert: true });
+        return reply(res, 200, await status());
+      }
+      if (p === '/api/ask-report/send' && m === 'POST') { const j = await body(req); return reply(res, 200, await deliver(pick({ period: j.period, ...j.dates }), parseEmails(j.to, MAX_NOW), 'Report sent by hand', who.id, false)); }
       if (p === '/api/ask-report/test' && m === 'POST') {
-        const to = (await recipients()).filter((r) => r.monthly).map((r) => r.email); if (!to.length) throw err(400, 'Tick "Monthly report" for at least one person first.');
-        return reply(res, 200, await deliver('month', to, 'Test', who.id, true));
+        const to = (await recipients()).filter((r) => r.monthly).map((r) => r.email); if (!to.length) throw err(400, 'Tick "Automatic report" for at least one person first.');
+        return reply(res, 200, await deliver(pick(await testDates(await body(req))), to, 'Test', who.id, true));
       }
       throw err(404, 'Not found');
     } catch (e) {

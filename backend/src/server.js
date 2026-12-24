@@ -13,6 +13,7 @@ import { handleFixes } from './fixes/api.js';
 import { getAudits, testPage } from './cwvaudit.js';
 import { createAsk } from './ask.js';
 import { createEmailReport } from './emailreport.js';
+import { createMediumCost } from './mediumcost.js';
 import { createClarityDaily } from './claritydaily.js';
 
 let cache = null, cacheAt = 0, building = null, ckIndexed = false;
@@ -35,13 +36,14 @@ const ask = createAsk({
   getReport: async (report, from, to) => (report === 'medium' ? mediumDaily(await getDb(), from, to) : reportDaily(await getDb(), report, from, to))   // Medium-wise and ROI tabs
 });
 
-// The SEO report by email: recipients, send now, and the automatic send on the 1st (see SETUP_EMAIL.md)
+// The SEO report by email: recipients, send now, and the automatic send on the chosen days (see SETUP_EMAIL.md)
 const emailReport = createEmailReport({ getDb, getState: state, runTool: ask.runTool, identity: ask.identity, siteId: cfg.siteId });
+const mediumCost = createMediumCost({ getDb, identity: ask.identity, siteId: cfg.siteId });
 const clarityDaily = createClarityDaily({ getDb });
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Fix-Key');
   res.setHeader('Access-Control-Allow-Private-Network', 'true');
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
@@ -57,6 +59,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'unauthorized' }));
     }
     if (await emailReport.handle(req, res, url)) return;
+    if (await mediumCost.handle(req, res, url)) return;
     if (url.pathname.startsWith('/api/ask') && await ask.handle(req, res, url)) return;
     if (req.method === 'GET' && url.pathname === '/api/state') {
       if (url.searchParams.get('fresh') === '1') cache = null;
