@@ -6,6 +6,12 @@ on:
   schedule:
     - cron: "*/30 * * * *"      # every 30 minutes
   workflow_dispatch:         # "Run workflow" button for a manual refresh
+    inputs:
+      paid_days:
+        description: Days of ads data to read again
+        type: choice
+        options: ["35", "90", "180"]
+        default: "35"
 
 concurrency:
   group: live-ingest
@@ -37,6 +43,7 @@ jobs:
           GSC_PROPERTY: ${{ secrets.GSC_PROPERTY }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          PAID_DAYS: ${{ inputs.paid_days || '35' }}
           META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
           META_AD_ACCOUNTS: ${{ secrets.META_AD_ACCOUNTS }}
           GOOGLE_ADS_SHEET_ID: ${{ secrets.GOOGLE_ADS_SHEET_ID }}
