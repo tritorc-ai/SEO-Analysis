@@ -1,13 +1,19 @@
 name: Backlink opportunities weekly check
 
-# Every Monday 06:00 IST: refresh Tranco ranks and site status for the "Backlink opportunities" tab, then commit the
+# Every Monday from 06:00 IST: refresh Tranco ranks and site status for the "Backlink opportunities" tab, then commit the
 # updated page to the branch the live dashboard runs from. No secrets needed (Tranco and the checked sites are public).
 # The branch comes from the repository variable DASHBOARD_BRANCH (Settings > Secrets and variables > Actions >
 # Variables); without it the default branch is used. Scheduled runs always use this file from the default branch.
 
 on:
   schedule:
-    - cron: "30 0 * * 1" # 00:30 UTC Monday = 06:00 IST
+    # GitHub delays or drops scheduled runs, so there are several start times. The first one that runs does the check;
+    # the others see it was already done this week and stop (--min-age-days).
+    - cron: "30 0 * * 1" # Monday 06:00 IST
+    - cron: "47 3 * * 1" # Monday 09:17 IST
+    - cron: "13 7 * * 1" # Monday 12:43 IST
+    - cron: "41 11 * * 1" # Monday 17:11 IST
+    - cron: "23 2 * * 2" # Tuesday 07:53 IST
   workflow_dispatch:
     inputs:
       dry_run:
@@ -37,7 +43,7 @@ jobs:
 
       - name: Weekly check
         id: check
-        run: node tools/backlink-opportunities/weekly-check.mjs ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: node tools/backlink-opportunities/weekly-check.mjs ${{ inputs.dry_run && '--dry-run' || '' }} ${{ github.event_name == 'schedule' && '--min-age-days=5' || '' }}
 
       - name: Commit if anything changed
         if: ${{ !inputs.dry_run }}
