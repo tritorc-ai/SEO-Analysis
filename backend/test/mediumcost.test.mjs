@@ -5,11 +5,11 @@ import http from 'node:http';
 import { cleanEntry, createMediumCost, metaByMonth, monthsBetween } from '../src/mediumcost.js';
 import { fetchMeta } from '../src/jobs/paid.js';
 
-const row = (o) => ({ platform: 'meta', date: '2026-12-03', inr: 100, reach: 50, clicks: 5, messages: 2, ...o });
+const row = (o) => ({ platform: 'meta', date: '2026-12-03', inr: 100, reach: 50, clicks: 5, messages: 2, conversions: 1, ...o });
 test('months', () => { assert.deepEqual(monthsBetween('2026-11', '2027-02'), ['2026-11', '2026-12', '2027-01', '2027-02']); assert.deepEqual(monthsBetween('2026-12', '2026-12'), ['2026-12']); });
 test('Meta: sums per month; an incomplete figure is null, not a part of the total', () => {
   const m = metaByMonth([row(), row({ inr: 50.5, clicks: 1 }), row({ date: '2026-11-30', messages: undefined }), row({ platform: 'google', inr: 999 })]);
-  assert.deepEqual(m['2026-12'], { cost: 150.5, outreach: 100, messages: 4, clicks: 6 }); assert.equal(m['2026-11'].messages, null); assert.equal(m['2026-11'].cost, 100);
+  assert.deepEqual(m['2026-12'], { cost: 150.5, outreach: 100, messages: 4, clicks: 6, leads: 2 }); assert.deepEqual(Object.keys(metaByMonth([row(), row({ date: '2026-12-04' })], [], 10)), ['2026-12-03', '2026-12-04']); assert.equal(m['2026-11'].messages, null); assert.equal(m['2026-11'].cost, 100);
   assert.equal(metaByMonth([row()], ['AED'])['2026-12'].cost, null);
 });
 test('typed numbers', () => {
@@ -32,6 +32,8 @@ test('page data: who may see and change it, and what is saved', async (t) => {
   assert.equal((await call('PUT', '', { month: '2027-01', email: { cost: 1 } })).code, 400); assert.equal((await call('PUT', '', { month: '2026-12', email: { cost: 1 } }, 'admin', { origin: 'https://evil.example' })).code, 403);
   assert.equal((await call('PUT', '', { month: '2026-12', email: { cost: '1000', messages: '4000' } })).code, 200);
   r = await call('GET', '?from=2026-10&to=2026-12'); assert.deepEqual(r.j.months.map((m) => !!m.email), [false, false, true]); assert.deepEqual([r.j.months[2].email.cost, r.j.months[2].email.messages, r.j.months[2].email.clicks], [1000, 4000, null]);
-  assert.equal((await call('GET', '?from=2020-01&to=2026-12')).code, 400);
-  paid = async () => { throw new Error('down'); }; r = await call('GET', ''); assert.equal(r.code, 200); assert.equal(r.j.months[0].meta, null); assert.match(r.j.notes[0], /Meta/);
+  assert.equal((await call('GET', '?from=2020-01&to=2026-12')).code, 400); assert.equal(r.j.metaDays, undefined);
+  r = await call('GET', '?from=2026-10&to=2026-12&days=1'); assert.equal(r.j.today, '2026-12-24'); assert.deepEqual(Object.keys(r.j.metaDays), ['2026-12-03']); assert.equal(r.j.metaDays['2026-12-03'].cost, 100); assert.equal(r.j.metaRead, true);
+  assert.equal((await call('GET', '?from=2026-09&to=2026-12&days=1')).code, 400);
+  paid = async () => { throw new Error('down'); }; r = await call('GET', ''); assert.equal(r.code, 200); assert.equal(r.j.months[0].meta, null); assert.match(r.j.notes[0], /Meta/); assert.equal(r.j.metaRead, false);
 });

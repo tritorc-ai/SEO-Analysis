@@ -10,14 +10,14 @@ export const MANUAL = ['email', 'whatsapp'], FIELDS = ['cost', 'outreach', 'mess
 const MAX_MONTHS = 13, MONTH = /^20\d{2}-(0[1-9]|1[0-2])$/;
 const err = (status, m) => Object.assign(new Error(m), { status });
 const lastDay = (m) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 0)).toISOString().slice(0, 10);
-const thisMonth = (now) => new Date(now.getTime() + 330 * 60e3).toISOString().slice(0, 7);
+const today = (now) => new Date(now.getTime() + 330 * 60e3).toISOString().slice(0, 10), thisMonth = (now) => today(now).slice(0, 7);
 export function monthsBetween(from, to) { const out = []; for (let y = +from.slice(0, 4), m = +from.slice(5); out.length <= MAX_MONTHS; m === 12 ? (y++, m = 1) : m++) { const k = y + '-' + String(m).padStart(2, '0'); if (k > to) break; out.push(k); } return out; }
 
-/** Meta totals per month in INR. A figure that is not complete for the month is null, never a part of the truth. */
-export function metaByMonth(rows, fxMissing = []) {
+/** Meta totals in INR per month, or per day with len 10. A figure that is not complete is null, never a part of the truth. */
+export function metaByMonth(rows, fxMissing = [], len = 7) {
   const by = {}, sum = (l, k) => (l.every((r) => typeof r[k] === 'number') ? l.reduce((a, r) => a + r[k], 0) : null);
-  for (const r of rows) if (r.platform === 'meta') (by[r.date.slice(0, 7)] ||= []).push(r);
-  return Object.fromEntries(Object.entries(by).map(([m, l]) => [m, { cost: fxMissing.length ? null : Math.round(sum(l, 'inr') * 100) / 100, outreach: sum(l, 'reach'), messages: sum(l, 'messages'), clicks: sum(l, 'clicks') }]));
+  for (const r of rows) if (r.platform === 'meta') (by[r.date.slice(0, len)] ||= []).push(r);
+  return Object.fromEntries(Object.entries(by).map(([m, l]) => [m, { cost: fxMissing.length ? null : Math.round(sum(l, 'inr') * 100) / 100, outreach: sum(l, 'reach'), messages: sum(l, 'messages'), clicks: sum(l, 'clicks'), leads: sum(l, 'conversions') }]));
 }
 /** The typed numbers: empty means "not entered" (null). */
 export function cleanEntry(b) {
@@ -48,8 +48,8 @@ export function priceCost(p, outreach) {
 
 export function createMediumCost({ getDb, identity, siteId = 'tritorc', now = () => new Date(), paid = paidInr, brevo = createBrevo({ getDb }) }) {
   const reply = (res, code, o) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); return true; };
-  async function read(from, to, canEdit) {
-    const db = await getDb(), list = monthsBetween(from, to), notes = []; let meta = {}, mail = {};
+  async function read(from, to, canEdit, daily) {
+    const db = await getDb(), list = monthsBetween(from, to), notes = []; let meta = {}, mail = {}, metaDays = {}, metaRead = true;
     const [saved, prices] = await Promise.all([db.collection('medium_costs').find({ siteId, month: { $gte: from, $lte: to } }).toArray(), db.collection('medium_prices').find({ siteId }).toArray()]);
     const readMail = async () => {
       if (!brevo.ready) return;
@@ -60,8 +60,8 @@ export function createMediumCost({ getDb, identity, siteId = 'tritorc', now = ()
         if (r.blank) notes.push('Brevo: ' + r.blank + (r.blank === 1 ? ' campaign has' : ' campaigns have') + ' no numbers and ' + (r.blank === 1 ? 'is' : 'are') + ' left out of Email.');
       } catch (e) { console.error(new Date().toISOString(), 'cost of medium, Brevo:', e.message); notes.push(e.busyFor ? 'Brevo\u2019s hourly request limit is reached, so the Email numbers are missing for now. Reload this page in about ' + e.busyFor + (e.busyFor === 1 ? ' minute.' : ' minutes.') : 'The Email numbers could not be read from Brevo just now' + (/did not accept/.test(e.message) ? ': it did not accept the saved key.' : '.')); }
     };
-    const readMeta = async () => { try { const p = await paid(db, from + '-01', lastDay(to)), fx = p.fxMissing || []; meta = metaByMonth(p.rows, fx); if (fx.length) notes.push('Meta cost is left out: there is no exchange rate for ' + fx.join(', ') + '.'); }
-    catch (e) { console.error(new Date().toISOString(), 'cost of medium:', e.message); notes.push('The Meta figures could not be read just now.'); } };
+    const readMeta = async () => { try { const p = await paid(db, from + '-01', lastDay(to)), fx = p.fxMissing || []; meta = metaByMonth(p.rows, fx); if (daily) metaDays = metaByMonth(p.rows, fx, 10); if (fx.length) notes.push('Meta cost is left out: there is no exchange rate for ' + fx.join(', ') + '.'); }
+    catch (e) { console.error(new Date().toISOString(), 'cost of medium:', e.message); metaRead = false; notes.push('The Meta figures could not be read just now.'); } };
     await Promise.all([readMeta(), readMail()]);
     const months = list.map((month) => {
       const o = { month, meta: meta[month] || null, typed: {}, auto: {} };
@@ -70,7 +70,7 @@ export function createMediumCost({ getDb, identity, siteId = 'tritorc', now = ()
         const v = Object.fromEntries(FIELDS.map((k) => [k, typed[k] ?? a[k] ?? null])), auto = { outreach: a.outreach ?? null, messages: a.messages ?? null, clicks: a.clicks ?? null, cost: priceCost(priceFor(prices, m, month), v.outreach) };
         v.cost = typed.cost ?? auto.cost; o.typed[m] = typed; o.auto[m] = auto; o[m] = FIELDS.some((k) => v[k] != null) ? v : null;
       } return o; });
-    return { canEdit, thisMonth: thisMonth(now()), months, notes, brevo: !!brevo.ready, prices: Object.fromEntries(MANUAL.map((m) => { const p = priceFor(prices, m, to); return [m, p ? { from: p.from, plan: p.plan, perMessage: p.perMessage } : null]; })) };
+    return { canEdit, thisMonth: thisMonth(now()), months, metaRead, ...(daily ? { today: today(now()), metaDays } : {}), notes, brevo: !!brevo.ready, prices: Object.fromEntries(MANUAL.map((m) => { const p = priceFor(prices, m, to); return [m, p ? { from: p.from, plan: p.plan, perMessage: p.perMessage } : null]; })) };
   }
   async function handle(req, res, u) {
     const path = u.pathname.replace(/\/+$/, ''), pricing = path === '/api/ask-cost/prices'; if (path !== '/api/ask-cost' && !pricing) return false;
@@ -80,7 +80,8 @@ export function createMediumCost({ getDb, identity, siteId = 'tritorc', now = ()
       if (req.method === 'GET' && !pricing) {
         const to = u.searchParams.get('to') || cur, from = u.searchParams.get('from') || to;
         if (!MONTH.test(from) || !MONTH.test(to) || from > to || monthsBetween(from, to).length > MAX_MONTHS) throw err(400, 'Choose at most ' + MAX_MONTHS + ' months.');
-        return reply(res, 200, await read(from, to, canEdit));
+        const daily = u.searchParams.get('days') === '1'; if (daily && monthsBetween(from, to).length > 3) throw err(400, 'Choose at most 3 months to see single days.');
+        return reply(res, 200, await read(from, to, canEdit, daily));
       }
       if (req.method !== 'PUT') throw err(405, 'Not allowed');
       if (!canEdit) throw err(403, 'Only administrators and editors can change these numbers.');
