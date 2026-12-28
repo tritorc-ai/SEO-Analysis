@@ -10,7 +10,7 @@ on:
       paid_days:
         description: Days of ads data to read again
         type: choice
-        options: ["35", "90", "180"]
+        options: ["35", "90", "180", "400"]
         default: "35"
 
 concurrency:
