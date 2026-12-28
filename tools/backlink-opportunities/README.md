@@ -58,7 +58,9 @@ the Backlink Repository list is a paid product. Run once: `cd tools/backlink-opp
    referring domains, primary topic and last crawl into `data/metrics.json` as
    `{"domain": {"tf": 37, "cf": 36, "rd": 15312, "topic": "Business/Directories", "lastCrawl": "2026-12-19 07:16:08"}}`.
    The shared account can rate-limit (it stopped after 169 domains on 22-Dec-2026); one lookup every 7 seconds or more got
-   through 158 domains on 24-Dec-2026. All 327 shortlisted domains now have data.
+   through 158 domains on 24-Dec-2026. The 327 domains shortlisted then all have data.
+   The 112 added on 28-Dec-2026 (mostly press release sites) do not, because the Toolzbuy plan had expired: they were
+   judged on Tranco rank, and 44 were left as "Check DA" by choice.
 4. `node full-refresh.mjs auto` refreshes Tranco ranks and visits every shortlisted page (about 15 minutes).
 5. Optional: sites that block robots can be opened in a browser and recorded in `data/chrome.json`;
    big platforms' standard terms are in `data/platforms.json`. Look at every newly
