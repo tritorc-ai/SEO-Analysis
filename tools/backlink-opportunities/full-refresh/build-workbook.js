@@ -49,7 +49,7 @@ function siteInfo(url, d) {
   }
   const ch = chromeInfo(url);
   if (ch) { note = ch.note; if (ch.contact) contact = ch.contact; if (ch.details && !usePlat) details = ch.details; if (ch.pricing && !usePlat) pricing = ch.pricing; else if (ch.ok && !usePlat && (!pricing || pricing === "To check") && /free/i.test(ch.fr)) pricing = "Free (wording on page - verify)"; }
-  if (usePlat) { pricing = p[0]; details = p[1] + " (known platform terms - verify)"; contact = contact || p[2]; }
+  if (usePlat) { pricing = p[0]; details = p[1] + (p[3] ? " (seen on the site " + p[3] + ")" : " (known platform terms - verify)"); contact = p[3] ? p[2] || null : contact || p[2]; }
   return { pricing, details, contact, note, visited: !!v };
 }
 const M = fs.existsSync(MET) ? JSON.parse(fs.readFileSync(MET, "utf8")) : {};
@@ -110,11 +110,12 @@ function status(da, tf, cf, rel, fit, tr, note) {
   if (da != null && da < 30) return "Reject - DA below 30";
   if (ratio != null && ratio < 0.5) return "Reject - spam risk (TF/CF below 0.5)";
   if (tf != null && tf < 15) return "Reject - Trust Flow below 15";
-  if (tf == null && tr === "Not ranked") return "Reject - low traffic (not ranked)";
-  if (tf == null && typeof tr === "number" && tr > 200000) return "Reject - low traffic (rank below 200k)";
+  if (da != null && tf == null && tr === "Not ranked") return "Reject - low traffic (not ranked)";
+  if (da != null && tf == null && typeof tr === "number" && tr > 200000) return "Reject - low traffic (rank below 200k)";
   if (note && /^Site down|^Not available/.test(note)) return "Check - page or site down";
   if (fit === "Low" && rel < 3) return "Low priority";
-  if (da == null) return "Check DA";
+  // the repo gives no DA for this row: at most Tier B, on Trust Flow or a top-200k Tranco rank
+  if (da == null) return tf != null || (typeof tr === "number" && tr <= 200000) ? "Tier B" : "Check DA";
   return ((da >= 40 && fit === "High") || rel >= 3 ? "Tier A" : "Tier B") + (tf != null || tr != null ? "" : " - verify TF");
 }
 
@@ -202,7 +203,8 @@ const nTot = fs.existsSync(DOMF) ? fs.readFileSync(DOMF, "utf8").split(/\r?\n/).
   ["Tier A", "DA 40+ in a High-fit category, or relevance 3, and passes TF and spam checks. Do these first."],
   ["Tier B", "DA 30+, relevance 2+, passes TF and spam checks. Do after Tier A."],
   ["... - verify TF", "No Majestic or Tranco data for this row (not on the shortlist)."],
-  ["Check DA", "The repo gave no DA (Press Release, SEO Audit). Look it up."],
+  ["Check DA", "The repo gives no DA (Press Release, SEO Audit), there is no Majestic data yet and the site is outside Tranco's top 200,000. Not counted as qualified. Type the DA or Trust Flow in to score it."],
+  ["No DA in the repo", "Press Release sites have no DA in the repository. They qualify as Tier B at most, on Trust Flow 15+ or, without Majestic data, a Tranco rank in the top 200,000."],
   ["Low priority", "Low-fit category; only worth it for brand presence."],
   ["Check - page or site down", "The submission page did not load on two separate checks, or the site no longer offers what the list says (hijacked, closed or repurposed; the note gives the reason). Not counted as qualified."],
   ["Reject - ...", "Fails a rule. The reason is shown."],
@@ -236,11 +238,11 @@ const TL = [
   [6, "Semrush", "Toolzbuy shared access, Servers 1 and 2", "22-Dec-2026", "Both servers showed Semrush's 'Register to get 10 free requests' popup: the shared login was signed out.", "FAILED", "Nothing."],
   [7, "Majestic - Bulk Backlink Checker (paste)", "Toolzbuy shared access (maj.accesstool.in)", "22-Dec-2026", "Pasted 327 domains. Refused: 'Not enough analysis units' (costs 200 units per domain; shared account had about 12,200 left).", "FAILED", "Nothing."],
   [8, "Majestic - Bulk Backlink Checker (file upload)", "Toolzbuy shared access", "22-Dec-2026", "Uploaded the domain list (10 units per domain). Submitted twice; no report appeared on the Downloads page. The upload is likely blocked by the Toolzbuy proxy.", "FAILED", "Nothing."],
-  [9, "Majestic - Site Explorer (one domain at a time)", "Toolzbuy shared access", "22 and 24-Dec-2026", "Read each domain's summary page, in two runs. The first run (22-Dec) stopped after 169 domains with 'Fair Usage Limit Reached'; the second run (24-Dec) continued with the rest at a slower pace. Total read: " + nMet + " of " + nTot + " shortlisted domains.", nMet >= nTot ? "WORKED" : "PARTLY WORKED", "For " + nMet + " domains: Trust Flow, Citation Flow, TF/CF ratio, Referring Domains, Majestic Topic, Last crawled date (Recency)."],
+  [9, "Majestic - Site Explorer (one domain at a time)", "Toolzbuy shared access", "22 and 24-Dec-2026", "Read each domain's summary page, in two runs. The first run (22-Dec) stopped after 169 domains with 'Fair Usage Limit Reached'; the second run (24-Dec) continued with the rest at a slower pace. On 28-Dec the Toolzbuy plan had expired, so the 112 sites added that day (mostly press release sites) were judged on Tranco rank. Total read: " + nMet + " of " + nTot + " shortlisted domains.", nMet >= nTot ? "WORKED" : "PARTLY WORKED", "For " + nMet + " domains: Trust Flow, Citation Flow, TF/CF ratio, Referring Domains, Majestic Topic, Last crawled date (Recency)."],
   [10, "SE Ranking", "Toolzbuy shared access", "22-Dec-2026", "Toolzbuy showed 'Warning: Fake Reseller Detected' instead of opening the tool.", "FAILED", "Nothing."],
   [11, "Ahrefs", "-", "-", "Not included in the Toolzbuy Advance Plan.", "NOT AVAILABLE", "Nothing."],
   [12, "Tranco list (tranco-list.eu)", "Free public API, no login", "22-Dec-2026", "Looked up every shortlisted domain. " + nTr + " have a Tranco rank (" + Object.values(T).filter((x) => x && x.rank && x.rank <= 1000000).length + " within the top 1 million); " + nTrNot + " are not in Tranco's list.", "WORKED", "Tranco Rank and 30-day Traffic Trend for every shortlisted domain. Used to judge the domains Majestic could not check."],
-  [13, "Website visits (automated)", "Direct visit from this computer: submission page, homepage, contact and pricing pages", "22 and 24-Dec-2026", "Visited " + nVis + " shortlisted submission pages (plus homepage, contact and pricing pages). Pricing is detected from page wording and prices shown, so 'Paid' may really be 'Freemium' (spot-check: slides.com has a free plan). " + nLive + " live, " + nBlock + " blocked automated visits, " + nDead + " not reachable.", "WORKED", "Pricing (Free / Paid / Freemium), prices seen, contact emails or contact-page links, live status and page title (in Notes)."],
+  [13, "Website visits (automated)", "Direct visit from this computer: submission page, homepage, contact and pricing pages", "22, 24 and 28-Dec-2026", "Visited " + nVis + " shortlisted submission pages (plus homepage, contact and pricing pages). Pricing is detected from page wording and prices shown, so 'Paid' may really be 'Freemium' (spot-check: slides.com has a free plan). " + nLive + " live, " + nBlock + " blocked automated visits, " + nDead + " not reachable.", "WORKED", "Pricing (Free / Paid / Freemium), prices seen, contact emails or contact-page links, live status and page title (in Notes)."],
   [14, "Known platform terms", "General knowledge of big platforms' standard terms", "22-Dec-2026", "Used for big, well-known platforms (LinkedIn, Facebook, YouTube, Yelp, IndiaMART, TradeIndia and similar) because their pages block automated visits or show ad prices that are not listing prices.", "FILLED - VERIFY", "Pricing and Price Details marked '(known platform terms - verify)'."],
 ...(DOC ? [[15, "Word document: TRITORC Free Industrial Backlink Opportunities", "File supplied by the marketing team (Downloads folder)", "22-Dec-2026", "Read by a separate AI subagent: all tables, hyperlinks, section, market, recommended action, target pages and priority. " + DS.total + " routes extracted.", "WORKED", "New tab 'Industrial Routes (doc)': " + DS.total + " routes, " + DS.high + " High priority, " + DS.existing + " existing TRITORC listings to update, " + DS.overlap + " already in the repo list."], [16, "Tranco + website visit for the document's routes", "Same method as rows 12-13", "22-Dec-2026", "Ranked " + DS.ranked + " of " + DS.total + "; " + DS.live + " live, " + DS.blocked + " blocked automated visits.", "WORKED", "Tranco Rank, Traffic Trend, Site Check, Contact and Pricing Note columns on the doc tab."]] : []),
   [DOC ? 17 : 15, "Real browser visits (Claude in Chrome)", "The user's own Chrome browser", "22-Dec-2026", "Opened the 53 sites that blocked automated visits (rows 13 and 16), waited for security checks to clear, and read each page. 39 opened, 12 blocked even in a real browser (Cloudflare / regional blocks: Yellow Pages, Superpages, Angi, 10times, Visual.ly, EnrollBusiness, BiggerPockets, Business.com, JobsDB, Yachting Pages, aiHitData), 2 confirmed dead (OilRegistry 'Site Unavailable'; Stack Overflow Jobs shut down).", "WORKED", "Contact emails and contact pages, pricing / advertise pages, free wording and live status for those sites (Notes start with 'Opened in Chrome' or 'Blocked even in a real browser'). On 24-Dec-2026 every site that newly qualified on Majestic data was also checked for what it shows today; sites that were hijacked, closed or repurposed are marked 'Not available' with the reason."],
@@ -262,7 +264,7 @@ tl.eachRow((row, i) => {
   }
 });
 tl.addRow([]);
-tl.addRow(["", "Note", "Toolzbuy is a group-buy service: tools are shared logins, so they can sign out or hit limits at any time. The Toolzbuy Advance Plan expires 24-Dec-2026."]).eachCell((c) => { c.font = { ...FONT, italic: true }; c.alignment = { wrapText: true }; });
+tl.addRow(["", "Note", "Toolzbuy is a group-buy service: tools are shared logins, so they can sign out or hit limits at any time. The Toolzbuy Advance Plan expired on 24-Dec-2026."]).eachCell((c) => { c.font = { ...FONT, italic: true }; c.alignment = { wrapText: true }; });
 tl.views = [{ state: "frozen", ySplit: 1 }];
 
 // ---- Column Guide ----
@@ -375,11 +377,11 @@ for (const cat of cats) {
           `IF(AND(ISNUMBER($D${n}),$D${n}<30),"Reject - DA below 30",` +
           `IF(AND(ISNUMBER($G${n}),$G${n}<0.5),"Reject - spam risk (TF/CF below 0.5)",` +
           `IF(AND(ISNUMBER($E${n}),$E${n}<15),"Reject - Trust Flow below 15",` +
-          `IF(AND(NOT(ISNUMBER($E${n})),$I${n}="Not ranked"),"Reject - low traffic (not ranked)",` +
-          `IF(AND(NOT(ISNUMBER($E${n})),ISNUMBER($I${n}),$I${n}>200000),"Reject - low traffic (rank below 200k)",` +
+          `IF(AND(ISNUMBER($D${n}),NOT(ISNUMBER($E${n})),$I${n}="Not ranked"),"Reject - low traffic (not ranked)",` +
+          `IF(AND(ISNUMBER($D${n}),NOT(ISNUMBER($E${n})),ISNUMBER($I${n}),$I${n}>200000),"Reject - low traffic (rank below 200k)",` +
           `IF(OR(LEFT($V${n},9)="Site down",LEFT($V${n},13)="Not available"),"Check - page or site down",` +
           `IF(AND($T${n}="Low",$L${n}<3),"Low priority",` +
-          `IF(NOT(ISNUMBER($D${n})),"Check DA",` +
+          `IF(NOT(ISNUMBER($D${n})),IF(OR(ISNUMBER($E${n}),AND(ISNUMBER($I${n}),$I${n}<=200000)),"Tier B","Check DA"),` +
           `IF(OR(AND($D${n}>=40,$T${n}="High"),$L${n}>=3),"Tier A","Tier B")&` +
           `IF(OR(ISNUMBER($E${n}),ISNUMBER($I${n}),$I${n}="Not ranked"),""," - verify TF")))))))))))`,
         result: st,

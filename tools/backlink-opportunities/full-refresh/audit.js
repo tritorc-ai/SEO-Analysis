@@ -28,7 +28,7 @@ const downRows = O.sites.filter((s) => s.st === "Down");
 for (const s of downRows) if (!/^(Site down|Not available)/.test(s.note || "")) add("down-without-reason", `${s.dom} [${s.cat}]`);
 for (const s of O.sites.filter((x) => /^Tier/.test(x.st))) {
   const id = `${s.dom} [${s.cat}]`;
-  if (s.da == null || s.da < 30) add("rule-da", `${id} DA ${s.da}`);
+  if (s.da == null ? s.st !== "Tier B" || !["Press Release", "SEO Audit Sites"].includes(s.cat) : s.da < 30) add("rule-da", `${id} DA ${s.da}`);
   if (s.rel < 2) add("rule-rel", `${id} relevance ${s.rel}`);
   if (s.tf != null && s.tf < 15) add("rule-tf", `${id} TF ${s.tf}`);
   if (s.ratio != null && s.ratio < 0.5) add("rule-ratio", `${id} ratio ${s.ratio}`);
@@ -43,7 +43,7 @@ for (const s of O.sites.filter((x) => /^Tier/.test(x.st))) {
   // DA matches raw
   const rr = raw.find((x) => x[0] === s.cat && (x[1].replace(/^https?:\/\//, "").replace(/\/$/, "") === s.url.replace(/^https?:\/\//, "").replace(/\/$/, "")));
   if (!rr) add("url-not-in-raw", `${id} ${s.url}`);
-  else if (Number(rr[2]) !== s.da) add("da-mismatch", `${id} DA ${s.da} vs raw ${rr[2]}`);
+  else if ((rr[2] ? Number(rr[2]) : null) !== s.da) add("da-mismatch", `${id} DA ${s.da} vs raw ${rr[2]}`);
   // site health
   if (s.note && /^(Not reachable|Not available|Site down)/.test(s.note)) add("dead-but-qualified", `${id}: ${s.note.slice(0, 70)}`);
   if (s.note && /^Blocked even/.test(s.note)) add("blocked-qualified", `${id}`);
