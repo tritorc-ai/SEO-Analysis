@@ -2063,6 +2063,60 @@ load();
 })();
 </script>
 <script>
+/* Reads campaign exports from Pabbly Chatflow (CSV or Excel) in the browser and counts them. Nothing but the totals is sent to the server: names and phone numbers stay on this computer. */
+// WAX-BEGIN
+var WAX=(function(){
+'use strict';
+function csv(t){
+  t=t.replace(/^\ufeff/,'');var first=t.split(/\r?\n/,1)[0],sep=[',',';','\t'].map(function(s){return[first.split(s).length,s]}).sort(function(a,b){return b[0]-a[0]})[0][1],rows=[],r=[],c='',i=0,inq=false;
+  for(;i<t.length;i++){var ch=t[i];
+    if(inq){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else inq=false}else c+=ch}
+    else if(ch==='"'&&c==='')inq=true;else if(ch===sep){r.push(c);c=''}
+    else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;r.push(c);rows.push(r);r=[];c=''}else c+=ch}
+  if(c!==''||r.length){r.push(c);rows.push(r)}
+  return rows.filter(function(x){return x.some(function(v){return v.trim()!==''})})}
+function ent(s){return s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi,function(m,e){e=e.toLowerCase();return e[0]==='#'?String.fromCodePoint(e[1]==='x'?parseInt(e.slice(2),16):+e.slice(1)):{amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"}[e]})}
+function texts(x){var o='',m,re=/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;x=x.replace(/<rPh[\s\S]*?<\/rPh>/g,'');while(m=re.exec(x))o+=ent(m[1]);return o}
+async function unzip(buf){ /* the few parts of an .xlsx that are needed */
+  var d=new DataView(buf),u=new Uint8Array(buf),e=buf.byteLength-22,out={},td=new TextDecoder();while(e>=0&&d.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw new Error('This is not a readable Excel file.');
+  var n=d.getUint16(e+10,true),p=d.getUint32(e+16,true);
+  for(var i=0;i<n;i++){var how=d.getUint16(p+10,true),size=d.getUint32(p+20,true),nl=d.getUint16(p+28,true),xl=d.getUint16(p+30,true),cl=d.getUint16(p+32,true),at=d.getUint32(p+42,true),name=td.decode(u.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
+    if(!/^xl\/(sharedStrings\.xml|worksheets\/sheet\d+\.xml)$/.test(name))continue;
+    var s=at+30+d.getUint16(at+26,true)+d.getUint16(at+28,true),raw=u.subarray(s,s+size);
+    if(how===8)raw=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());else if(how!==0)throw new Error('This Excel file cannot be read. Save it as CSV and try again.');
+    out[name]=td.decode(raw)}
+  return out}
+async function xlsx(buf){
+  var f=await unzip(buf),sh=[],sheets=Object.keys(f).filter(function(n){return/sheet\d+\.xml$/.test(n)}).sort(function(a,b){return+a.match(/\d+/)[0]-b.match(/\d+/)[0]});if(!sheets.length)throw new Error('This Excel file has no sheet.');
+  (f['xl/sharedStrings.xml']||'').replace(/<si(?:\s[^>]*)?>([\s\S]*?)<\/si>|<si\s*\/>/g,function(m,x){sh.push(texts(x||''));return''});
+  return sheets.map(function(n){var rows=[];f[n].replace(/<row(?:\s[^>]*[^\/])?>([\s\S]*?)<\/row>/g,function(m,x){var r=[],k=0;
+    x.replace(/<c(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/c>)/g,function(m2,a,b){a=a||'';b=b||'';var ref=/\br="([A-Z]+)\d+"/.exec(a),t=/\bt="(\w+)"/.exec(a),v=/<v[^>]*>([\s\S]*?)<\/v>/.exec(b);
+      if(ref)k=ref[1].split('').reduce(function(z,c){return z*26+c.charCodeAt(0)-64},0)-1;
+      r[k++]=t&&t[1]==='inlineStr'?texts(b):v?(t&&t[1]==='s'?sh[+v[1]]||'':ent(v[1])):'';return''});
+    r=Array.from(r,function(v){return v==null?'':String(v)});if(r.some(function(v){return v.trim()!==''}))rows.push(r);return''});return rows})}
+var KIND={sent:'sent',delivered:'delivered',read:'read',seen:'read',opened:'read',replied:'read',clicked:'read',failed:'failed',undelivered:'failed',error:'failed',rejected:'failed',pending:'pending',queued:'pending',ignored:'pending',skipped:'pending'};
+var kind=function(v){return KIND[String(v||'').trim().toLowerCase()]||''};
+/* one row per person with a status column: each person's latest status, so "read" was also delivered and sent */
+function count(rows){
+  var best=null,wide=rows.reduce(function(a,r){return Math.max(a,r.length)},0);
+  for(var h=0;h<Math.min(rows.length-1,10);h++)for(var c=0;c<wide;c++){
+    if(!String(rows[h][c]||'').trim()||kind(rows[h][c]))continue;
+    var body=rows.slice(h+1).map(function(r){return String(r[c]||'').trim()}),full=body.filter(Boolean),known=full.filter(kind);if(!full.length||known.length<full.length*.8)continue;
+    var score=(/status/i.test(rows[h][c])?100:0)+new Set(known.map(kind)).size*10-h;if(!best||score>best.score)best={score:score,body:body}}
+  if(!best)return null;
+  var o={total:0,sent:0,delivered:0,read:0,failed:0,pending:0,other:0};
+  best.body.forEach(function(v){var k=kind(v);o.total++;if(!k)o.other++;else if(k==='failed'||k==='pending')o[k]++;else{o.sent++;if(k!=='sent')o.delivered++;if(k==='read')o.read++}});
+  return o}
+async function file(buf){
+  var u=new Uint8Array(buf),sheets;if(u[0]===0x50&&u[1]===0x4b)sheets=await xlsx(buf);
+  else if(u[0]===0xd0&&u[1]===0xcf)throw new Error('This is an old Excel file (.xls). Save it as .xlsx or CSV and try again.');
+  else sheets=[csv(new TextDecoder(u[0]===0xff&&u[1]===0xfe?'utf-16le':'utf-8').decode(buf))];
+  for(var i=0;i<sheets.length;i++){var c=count(sheets[i]);if(c){if(c.other)throw new Error(c.other+' of '+c.total+' rows have a status this page does not know, so the file was not counted.');return c}}
+  throw new Error('No column with Sent, Delivered, Read or Failed was found in this file.')}
+return{csv:csv,count:count,file:file}})();
+// WAX-END
+</script>
+<script>
 /* ===== Cost of medium: cost per outreach, click and message on Email, WhatsApp, SMS and Meta (server: backend/src/mediumcost.js). A figure nobody entered is shown as "Not entered", never as 0. ===== */
 (function(){
 'use strict';
@@ -2070,7 +2124,7 @@ var D=null,PER='1',MON='',q=function(s){return document.querySelector(s)},MED=[[
 var mName=function(m){return new Date(m+'-01T00:00:00Z').toLocaleDateString('en-GB',{month:'long',year:'numeric',timeZone:'UTC'})};
 var shift=function(m,n){var d=new Date(m+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);return d.toISOString().slice(0,7)};
 var rs=function(v){return'\u20b9'+v.toLocaleString('en-IN',v<100?{minimumFractionDigits:2,maximumFractionDigits:2}:{maximumFractionDigits:0})};
-var none=function(m){return'<span class="sub">'+(m==='meta'?'Not available':'Not entered')+'</span>'};
+var none=function(m,k){return'<span class="sub">'+(m==='meta'||(m==='email'&&D.brevo&&k!=='cost')?'Not available':m==='whatsapp'&&k==='clicks'?'Not reported':'Not entered')+'</span>'};
 async function call(method,path,body){
   var r,j=null;try{r=await fetch(API_BASE+'/api/ask-cost'+path,{method:method,credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined})}catch(e){throw new Error('Could not reach the dashboard server. Check your connection and try again.')}
   try{j=await r.json()}catch(e){throw new Error(r.redirected||r.status==401?'Your sign-in has expired. Reload the page and sign in again.':'The server sent an unexpected answer (status '+r.status+').')}
@@ -2087,14 +2141,34 @@ function draw(msg){
   b.innerHTML='<div class="fbar" style="margin-top:0"><label class="sub">Show<br><select id="mcPer">'+[['1','One month'],['3','3 months'],['6','6 months'],['12','12 months']].map(function(o){return'<option value="'+o[0]+'"'+(o[0]===PER?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select></label> <label class="sub">'+(one?'Month':'Up to')+'<br><select id="mcMon">'+opt.map(function(m){return'<option value="'+m+'"'+(m===last?' selected':'')+'>'+mName(m)+(m===D.thisMonth?' (so far)':'')+'</option>'}).join('')+'</select></label></div>'
    +D.notes.map(function(n){return'<div class="note">'+escH(n)+'</div>'}).join('')
    +'<div class="card scroll"><table><thead><tr><th>Medium</th>'+RATE.map(function(r){return'<th class="n">'+r[1]+'</th>'}).join('')+COL.map(function(c,i){return'<th class="n">'+(i?c[1]:'Total cost')+'</th>'}).join('')+'</tr></thead><tbody>'+MED.map(function(m){return'<tr><td><b>'+m[1]+'</b></td>'
-     +RATE.map(function(r){var x=rate(m[0],r[0]);return'<td class="n">'+(x.v!=null?'<b>'+rs(x.v)+'</b>'+(x.v===best[r[0]]?'<div class="sub up">lowest</div>':'')+part(x.used):x.zero?'<span class="sub">None recorded</span>':none(m[0]))+'</td>'}).join('')
-     +COL.map(function(c){var t=total(m[0],c[0]);return'<td class="n">'+(t.v==null?none(m[0]):(c[0]==='cost'?rs(t.v):num(t.v))+part(t.used))+'</td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div>'
-   +'<div class="sub" style="margin-top:8px"><b>Per outreach</b> = cost \u00f7 people reached. <b>Per click</b> = cost \u00f7 link clicks. <b>Per message</b> = cost \u00f7 messages sent. For Meta, a message is a chat someone started from an ad, and people reached is added up day by day and campaign by campaign, so one person can count more than once. Meta chat counts are kept only since this page was added; months without them show \u201cNot available\u201d. Meta spend is in rupees at the latest exchange rate.</div>'
-   +(one&&D.canEdit?'<div class="h">Enter numbers for '+mName(last)+'</div><form class="card" id="mcForm"><div class="scroll"><table><thead><tr><th>Medium</th>'+COL.map(function(c){return'<th>'+(c[0]==='messages'?'Messages sent':c[1])+'</th>'}).join('')+'</tr></thead><tbody>'+MED.slice(0,3).map(function(m){return'<tr><td><b>'+m[1]+'</b></td>'+COL.map(function(c){var v=val(D.months[0],m[0],c[0]);return'<td><input inputmode="decimal" data-m="'+m[0]+'" data-c="'+c[0]+'" aria-label="'+m[1]+', '+c[1]+'" placeholder="Not entered" value="'+(v==null?'':v)+'" style="width:130px"></td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div><div class="sub" style="margin:8px 0">Take these from your email, WhatsApp and SMS provider. Leave a box empty if you do not know the number. Meta fills itself in.</div><button class="b pri">Save</button><div class="msg" id="mcMsg" role="status"></div></form>':D.canEdit?'<div class="note">To enter numbers, set \u201cShow\u201d to One month.</div>':'<div class="note">Administrators and editors enter the Email, WhatsApp and SMS numbers.</div>');
+     +RATE.map(function(r){var x=rate(m[0],r[0]);return'<td class="n">'+(x.v!=null?'<b>'+rs(x.v)+'</b>'+(x.v===best[r[0]]?'<div class="sub up">lowest</div>':'')+part(x.used):x.zero?'<span class="sub">None recorded</span>':none(m[0],total(m[0],r[0]).v==null?r[0]:'cost'))+'</td>'}).join('')
+     +COL.map(function(c){var t=total(m[0],c[0]);return'<td class="n">'+(t.v==null?none(m[0],c[0]):(c[0]==='cost'?rs(t.v):num(t.v))+part(t.used))+'</td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div>'
+   +'<div class="sub" style="margin-top:8px"><b>Per outreach</b> = cost \u00f7 people reached. <b>Per click</b> = cost \u00f7 link clicks. <b>Per message</b> = cost \u00f7 messages sent. '+(D.brevo?'Email counts Brevo campaigns: people reached is emails delivered, and each person\u2019s click counts once per campaign. Automatic one-to-one emails are not counted. ':'')+'For Meta, a message is a chat someone started from an ad, and people reached is added up day by day and campaign by campaign, so one person can count more than once. Meta chat counts are kept only since this page was added; months without them show \u201cNot available\u201d. Meta spend is in rupees at the latest exchange rate.</div>'
+   +(one&&D.canEdit?'<div class="h">Enter numbers for '+mName(last)+'</div><form class="card" id="mcForm"><div class="scroll"><table><thead><tr><th>Medium</th>'+COL.map(function(c){return'<th>'+(c[0]==='messages'?'Messages sent':c[1])+'</th>'}).join('')+'</tr></thead><tbody>'+MED.slice(0,3).map(function(m){return'<tr><td><b>'+m[1]+'</b></td>'+COL.map(function(c){var v=D.months[0].typed[m[0]][c[0]],a=D.months[0].auto[m[0]][c[0]];return'<td><input inputmode="decimal" data-m="'+m[0]+'" data-c="'+c[0]+'" aria-label="'+m[1]+', '+c[1]+'" placeholder="'+(a==null?'Not entered':'Auto: '+num(a))+'" value="'+(v==null?'':v)+'" style="width:140px"></td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div><div class="sub" style="margin:8px 0">\u201cAuto\u201d means the page works the number out itself: leave that box empty to use it, or type a number to replace it. Leave a box empty if you do not know the number. Meta fills itself in.</div><button class="b pri">Save</button><div class="msg" id="mcMsg" role="status"></div></form>'
+   +'<div class="h">Fill WhatsApp from Pabbly</div><div class="card"><div class="sub" style="margin-bottom:8px">In Pabbly Chatflow open <b>Broadcast</b>, click <b>View Stats</b> on each campaign sent in '+mName(last)+', keep the filter on <b>All</b> and click <b>Export</b>. Then choose <b>all of that month\u2019s files together</b> (CSV or Excel). They are counted on this computer: names and phone numbers are not uploaded.</div><input type="file" id="mcWa" style="max-width:100%;box-sizing:border-box" multiple accept=".csv,.xlsx,.txt" aria-label="Pabbly campaign exports"><div id="mcWaOut" role="status"></div></div>'
+   +'<div class="h">Prices</div><form class="card" id="mcPrice"><div class="scroll"><table><thead><tr><th>Medium</th><th>Plan, per month (\u20b9)</th><th>Per delivered message (\u20b9)</th><th>In use since</th></tr></thead><tbody>'+MED.slice(0,3).map(function(m){var p=D.prices[m[0]]||{};return'<tr><td><b>'+m[1]+'</b></td>'+[['plan','plan per month'],['perMessage','price per delivered message']].map(function(k){return'<td><input inputmode="decimal" data-pm="'+m[0]+'" data-pk="'+k[0]+'" aria-label="'+m[1]+', '+k[1]+'" placeholder="Not entered" value="'+(p[k[0]]==null?'':p[k[0]])+'" style="width:140px"></td>'}).join('')+'<td class="sub">'+(p.from&&(p.plan!=null||p.perMessage!=null)?mName(p.from):'\u2013')+'</td></tr>'}).join('')+'</tbody></table></div><div class="sub" style="margin:8px 0">Cost = plan + price \u00d7 messages delivered. Enter a price once and it is used from '+mName(last)+' onwards, until you save a new one from a later month. Earlier months keep their price. A cost typed above is used instead.</div><button class="b pri">Save prices from '+mName(last)+'</button><div class="msg" id="mcPMsg" role="status"></div></form>':D.canEdit?'<div class="note">To enter numbers, set \u201cShow\u201d to One month.</div>':'<div class="note">Administrators and editors enter the Email, WhatsApp and SMS numbers.</div>');
   q('#mcPer').onchange=function(){PER=this.value;load()};q('#mcMon').onchange=function(){MON=this.value;load()};
-  if(msg){q('#mcMsg').textContent=msg;q('#mcMsg').className='msg ok'}
+  if(msg){var me=q(msg[0]);if(me){me.textContent=msg[1];me.className='msg ok'}}
+  if(q('#mcWa'))q('#mcWa').onchange=function(){readWa(this.files,last)};
+  if(q('#mcPrice'))q('#mcPrice').onsubmit=async function(e){e.preventDefault();var o={month:last},btn=this.querySelector('button'),m=q('#mcPMsg');this.querySelectorAll('[data-pm]').forEach(function(i){var p=D.prices[i.dataset.pm]||{},was=p[i.dataset.pk]==null?'':String(p[i.dataset.pk]);if(i.value.trim()!==was)o[i.dataset.pm]={}});
+    if(Object.keys(o).length<2){m.className='msg';m.textContent='Nothing changed.';return}
+    this.querySelectorAll('[data-pm]').forEach(function(i){if(o[i.dataset.pm])o[i.dataset.pm][i.dataset.pk]=i.value.trim()});
+    btn.disabled=true;m.className='msg';m.textContent='Saving\u2026';var keep=[].map.call(document.querySelectorAll('#mcForm [data-m]'),function(i){return i.value});
+    try{await call('PUT','/prices',o);await load(['#mcPMsg','Prices saved.']);if(D.months.length===1&&D.months[0].month===last)[].forEach.call(document.querySelectorAll('#mcForm [data-m]'),function(i,n){i.value=keep[n]})}catch(x){btn.disabled=false;m.className='msg err';m.textContent=x.message}};
   if(q('#mcForm'))q('#mcForm').onsubmit=async function(e){e.preventDefault();var o={month:last},btn=this.querySelector('button'),m=q('#mcMsg');MED.slice(0,3).forEach(function(x){o[x[0]]={}});this.querySelectorAll('[data-m]').forEach(function(i){o[i.dataset.m][i.dataset.c]=i.value.trim()});
-    btn.disabled=true;m.className='msg';m.textContent='Saving\u2026';try{await call('PUT','',o);await load('Saved.')}catch(x){btn.disabled=false;m.className='msg err';m.textContent=x.message}}}
+    btn.disabled=true;m.className='msg';m.textContent='Saving\u2026';try{await call('PUT','',o);await load(['#mcMsg','Saved.'])}catch(x){btn.disabled=false;m.className='msg err';m.textContent=x.message}}}
+/* counts the chosen exports and fills the two WhatsApp boxes; nothing is saved until Save is clicked */
+async function readWa(files,month){
+  var out=q('#mcWaOut'),sum={sent:0,delivered:0},seen={},html='',bad=0,n=0;out.innerHTML='<div class="sub">Reading\u2026</div>';
+  for(var i=0;i<files.length;i++){var f=files[i],line;
+    try{if(f.size>2e7)throw new Error('This file is larger than 20 MB.');var buf=await f.arrayBuffer(),id=[].map.call(new Uint8Array(await crypto.subtle.digest('SHA-256',buf)),function(b){return b.toString(16)}).join('-');
+      if(seen[id])line='The same file as '+escH(seen[id])+', so it is counted once.';else{var c=await WAX.file(buf);seen[id]=f.name;n++;sum.sent+=c.sent;sum.delivered+=c.delivered;line=num(c.total)+' people: '+num(c.sent)+' sent, '+num(c.delivered)+' delivered, '+num(c.read)+' read, '+num(c.failed)+' failed'+(c.pending?', '+num(c.pending)+' pending or ignored':'')}}
+    catch(e){bad++;line='<span class="msg err">'+escH(e.message)+'</span>'}
+    html+='<tr><td>'+escH(f.name)+'</td><td>'+line+'</td></tr>'}
+  if(!q('#mcWaOut')||!D||D.months[D.months.length-1].month!==month)return;
+  if(!files.length){q('#mcWaOut').innerHTML='';return}
+  var ok=n&&!bad;if(ok){q('[data-m=whatsapp][data-c=messages]').value=sum.sent;q('[data-m=whatsapp][data-c=outreach]').value=sum.delivered}
+  q('#mcWaOut').innerHTML='<div class="scroll"><table style="margin-top:8px"><tbody>'+html+'</tbody></table></div><div class="msg '+(ok?'ok':'err')+'">'+(ok?'Filled in above: '+num(sum.sent)+' messages sent and '+num(sum.delivered)+' people reached. Compare the counts with View Stats, then click Save.':'Nothing was filled in. Fix or leave out the file marked above, then choose the files again.')+'</div>'}
 var seq=0;
 async function load(msg){var my=++seq,to=MON,p='';if(to)p='?from='+shift(to,1-PER)+'&to='+to;else if(PER!=='1'){to=D.thisMonth;p='?from='+shift(to,1-PER)+'&to='+to}
   try{var d=await call('GET',p);if(my!==seq)return;D=d;draw(msg)}catch(e){var b=q('#mcPage');if(my===seq&&b)b.innerHTML='<div class="note">'+escH(e.message)+'</div>'}}

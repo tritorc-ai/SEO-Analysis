@@ -21,9 +21,9 @@ test('chat counts are read from Meta', async () => {
   const r = await fetchMeta({ accounts: ['1'], ver: 'v1', token: 'x' }, 'a', 'b', f); assert.deepEqual(r.map((x) => x.messages), [4, 0]);
 });
 test('page data: who may see and change it, and what is saved', async (t) => {
-  const store = [], col = { find: (f) => ({ toArray: async () => store.filter((d) => d.month >= f.month.$gte && d.month <= f.month.$lte) }), updateOne: async (f, u) => { let d = store.find((x) => x._id === f._id); if (!d) store.push(d = { ...f }); Object.assign(d, u.$set); } };
+  const store = [], none = { find: () => ({ toArray: async () => [] }) }, col = { find: (f) => ({ toArray: async () => store.filter((d) => d.month >= f.month.$gte && d.month <= f.month.$lte) }), updateOne: async (f, u) => { let d = store.find((x) => x._id === f._id); if (!d) store.push(d = { ...f }); Object.assign(d, u.$set); } };
   let paid = async () => ({ rows: [row()], fxMissing: [] });
-  const c = createMediumCost({ getDb: async () => ({ collection: () => col }), identity: (q) => ({ id: 'sam', role: q.headers.role || '', signedIn: !!q.headers.role }), now: () => new Date('2026-12-24T06:00:00Z'), paid: (...a) => paid(...a) });
+  const c = createMediumCost({ getDb: async () => ({ collection: (n) => (n === 'medium_prices' ? none : col) }), identity: (q) => ({ id: 'sam', role: q.headers.role || '', signedIn: !!q.headers.role }), now: () => new Date('2026-12-24T06:00:00Z'), paid: (...a) => paid(...a), brevo: { ready: false } });
   const s = http.createServer(async (q, a) => { if (!await c.handle(q, a, new URL(q.url, 'http://x'))) { a.writeHead(404); a.end(); } }); await new Promise((k) => s.listen(0, '127.0.0.1', k)); t.after(() => s.close());
   const call = async (m, q, b, role = 'editor', h = {}) => { const r = await fetch('http://127.0.0.1:' + s.address().port + '/api/ask-cost' + q, { method: m, headers: { ...(role && { role }), 'Content-Type': 'application/json', ...h }, body: b && JSON.stringify(b) }); return { code: r.status, j: await r.json() }; };
   assert.equal((await call('GET', '', null, '')).code, 403); assert.equal((await call('PUT', '', { month: '2026-12', sms: { cost: 1 } }, 'viewer')).code, 403);

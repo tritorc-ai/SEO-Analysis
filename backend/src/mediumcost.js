@@ -1,7 +1,10 @@
 // "Cost of medium" page: what one outreach, one click and one message cost on Email, WhatsApp, SMS and Meta.
-// Meta comes from the stored ads data (paid_rows). The other three are typed in per month by an administrator or editor: no system here records them.
-// Routes start with /api/ask so that nginx passes on who is signed in (see ask.js). Collection: medium_costs, one document per month and medium.
+// Meta comes from the stored ads data (paid_rows) and Email from Brevo campaigns (brevo.js, needs BREVO_API_KEY). WhatsApp is filled in the browser from
+// Pabbly's export, SMS is typed. A typed number always wins over an automatic one. Cost: the typed cost, else the saved price (monthly plan + price per delivered message).
+// Routes start with /api/ask so that nginx passes on who is signed in (see ask.js).
+// Collections: medium_costs (one document per month and medium), medium_prices (one per medium and starting month), medium_brevo (see brevo.js).
 import { paidInr } from './reports.js';
+import { createBrevo } from './brevo.js';
 
 export const MANUAL = ['email', 'whatsapp', 'sms'], FIELDS = ['cost', 'outreach', 'messages', 'clicks'];
 const MAX_MONTHS = 13, MONTH = /^20\d{2}-(0[1-9]|1[0-2])$/;
@@ -29,22 +32,51 @@ export function cleanEntry(b) {
   return out;
 }
 
-export function createMediumCost({ getDb, identity, siteId = 'tritorc', now = () => new Date(), paid = paidInr }) {
+/** A price: rupees per month and per delivered message. Both empty = no saved price from that month on. */
+export function cleanPrice(b) {
+  const one = (v, max, dp) => { if (v === '' || v == null) return null; const x = typeof v === 'number' ? v : Number(String(v).replace(/,/g, '').trim()); if (!Number.isFinite(x) || x < 0 || x > max) throw err(400, 'Use plain numbers of 0 or more, or leave the box empty.'); return Math.round(x * dp) / dp; };
+  return { plan: one(b.plan, 1e8, 100), perMessage: one(b.perMessage, 1e4, 1e4) };
+}
+/** The price that applies in a month: the latest one that starts in or before it. */
+export const priceFor = (prices, medium, month) => prices.filter((p) => p.medium === medium && p.from <= month).sort((a, b) => (a.from < b.from ? 1 : -1))[0] || null;
+/** Cost from a price. Null when there is no price, or when it is per message and the number delivered is not known. */
+export function priceCost(p, outreach) {
+  if (!p || (p.plan == null && p.perMessage == null)) return null;
+  if (p.perMessage != null && outreach == null) return null;
+  return Math.round(((p.plan || 0) + (p.perMessage || 0) * (outreach || 0)) * 100) / 100;
+}
+
+export function createMediumCost({ getDb, identity, siteId = 'tritorc', now = () => new Date(), paid = paidInr, brevo = createBrevo({ getDb }) }) {
   const reply = (res, code, o) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); return true; };
   async function read(from, to, canEdit) {
-    const db = await getDb(), list = monthsBetween(from, to), notes = []; let meta = {};
-    const saved = await db.collection('medium_costs').find({ siteId, month: { $gte: from, $lte: to } }).toArray();
-    try { const p = await paid(db, from + '-01', lastDay(to)), fx = p.fxMissing || []; meta = metaByMonth(p.rows, fx); if (fx.length) notes.push('Meta cost is left out: there is no exchange rate for ' + fx.join(', ') + '.'); }
-    catch (e) { console.error(new Date().toISOString(), 'cost of medium:', e.message); notes.push('The Meta figures could not be read just now.'); }
-    const months = list.map((month) => { const o = { month, meta: meta[month] || null }; for (const m of MANUAL) { const d = saved.find((x) => x.month === month && x.medium === m); o[m] = d ? { cost: d.cost, outreach: d.outreach, messages: d.messages, clicks: d.clicks, by: d.by, at: d.at } : null; } return o; });
-    return { canEdit, thisMonth: thisMonth(now()), months, notes };
+    const db = await getDb(), list = monthsBetween(from, to), notes = []; let meta = {}, mail = {};
+    const [saved, prices] = await Promise.all([db.collection('medium_costs').find({ siteId, month: { $gte: from, $lte: to } }).toArray(), db.collection('medium_prices').find({ siteId }).toArray()]);
+    const readMail = async () => {
+      if (!brevo.ready) return;
+      try {
+        const r = await brevo.byMonth(from, to); mail = r.months;
+        if (r.unread) notes.push('Brevo: older campaigns are still being read. Reload this page in a minute for the missing months.');
+        if (r.blank) notes.push('Brevo: ' + r.blank + (r.blank === 1 ? ' campaign has' : ' campaigns have') + ' no numbers and ' + (r.blank === 1 ? 'is' : 'are') + ' left out of Email.');
+      } catch (e) { console.error(new Date().toISOString(), 'cost of medium, Brevo:', e.message); notes.push('The Email numbers could not be read from Brevo just now' + (/did not accept/.test(e.message) ? ': it did not accept the saved key.' : '.')); }
+    };
+    const readMeta = async () => { try { const p = await paid(db, from + '-01', lastDay(to)), fx = p.fxMissing || []; meta = metaByMonth(p.rows, fx); if (fx.length) notes.push('Meta cost is left out: there is no exchange rate for ' + fx.join(', ') + '.'); }
+    catch (e) { console.error(new Date().toISOString(), 'cost of medium:', e.message); notes.push('The Meta figures could not be read just now.'); } };
+    await Promise.all([readMeta(), readMail()]);
+    const months = list.map((month) => {
+      const o = { month, meta: meta[month] || null, typed: {}, auto: {} };
+      for (const m of MANUAL) {
+        const d = saved.find((x) => x.month === month && x.medium === m), a = m === 'email' ? mail[month] || {} : {}, typed = Object.fromEntries(FIELDS.map((k) => [k, d ? d[k] ?? null : null]));
+        const v = Object.fromEntries(FIELDS.map((k) => [k, typed[k] ?? a[k] ?? null])), auto = { outreach: a.outreach ?? null, messages: a.messages ?? null, clicks: a.clicks ?? null, cost: priceCost(priceFor(prices, m, month), v.outreach) };
+        v.cost = typed.cost ?? auto.cost; o.typed[m] = typed; o.auto[m] = auto; o[m] = FIELDS.some((k) => v[k] != null) ? v : null;
+      } return o; });
+    return { canEdit, thisMonth: thisMonth(now()), months, notes, brevo: !!brevo.ready, prices: Object.fromEntries(MANUAL.map((m) => { const p = priceFor(prices, m, to); return [m, p ? { from: p.from, plan: p.plan, perMessage: p.perMessage } : null]; })) };
   }
   async function handle(req, res, u) {
-    if (u.pathname.replace(/\/+$/, '') !== '/api/ask-cost') return false;
+    const path = u.pathname.replace(/\/+$/, ''), pricing = path === '/api/ask-cost/prices'; if (path !== '/api/ask-cost' && !pricing) return false;
     try {
       const who = identity(req); if (!who.signedIn) throw err(403, 'Open the dashboard through its normal address and sign in first.');
       const canEdit = who.role === 'admin' || who.role === 'editor', cur = thisMonth(now());
-      if (req.method === 'GET') {
+      if (req.method === 'GET' && !pricing) {
         const to = u.searchParams.get('to') || cur, from = u.searchParams.get('from') || to;
         if (!MONTH.test(from) || !MONTH.test(to) || from > to || monthsBetween(from, to).length > MAX_MONTHS) throw err(400, 'Choose at most ' + MAX_MONTHS + ' months.');
         return reply(res, 200, await read(from, to, canEdit));
@@ -56,6 +88,12 @@ export function createMediumCost({ getDb, identity, siteId = 'tritorc', now = ()
       const ch = []; let n = 0; for await (const c of req) { n += c.length; if (n > 5000) throw err(413, 'Request too large'); ch.push(c); }
       let b; try { b = JSON.parse(Buffer.concat(ch).toString()); } catch { b = null; } if (!b || typeof b !== 'object') throw err(400, 'Bad request');
       if (!MONTH.test(b.month) || b.month > cur) throw err(400, 'Choose this month or an earlier one.');
+      if (pricing) {
+        const list = MANUAL.filter((m) => b[m]).map((m) => [m, cleanPrice(b[m])]); if (!list.length) throw err(400, 'Nothing to save.');
+        const col = (await getDb()).collection('medium_prices');
+        for (const [medium, p] of list) await col.updateOne({ _id: [siteId, medium, b.month].join(':') }, { $set: { siteId, medium, from: b.month, ...p, by: who.id, at: now() } }, { upsert: true });
+        return reply(res, 200, { ok: true });
+      }
       const entries = MANUAL.filter((m) => b[m]).map((m) => [m, cleanEntry(b[m])]); if (!entries.length) throw err(400, 'Nothing to save.');   // all are checked before any is saved
       const col = (await getDb()).collection('medium_costs');
       for (const [medium, e] of entries) await col.updateOne({ _id: [siteId, b.month, medium].join(':') }, { $set: { siteId, month: b.month, medium, ...e, by: who.id, at: now() } }, { upsert: true });

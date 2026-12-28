@@ -1,0 +1,86 @@
+import './env.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import vm from 'node:vm';
+import { createBrevo, istMonth } from '../src/brevo.js';
+import { cleanPrice, createMediumCost, priceCost, priceFor } from '../src/mediumcost.js';
+
+const NOW = new Date('2026-12-28T06:00:00Z');
+function memDb() {
+  const all = {}, hit = (d, f) => Object.entries(f).every(([k, v]) => (v && typeof v === 'object' ? (!v.$gte || d[k] >= v.$gte) && (!v.$lte || d[k] <= v.$lte) && (!v.$in || v.$in.includes(d[k])) : d[k] === v));
+  return { all, collection: (n) => { const c = (all[n] ||= []); return { find: (f) => ({ toArray: async () => c.filter((d) => hit(d, f)) }), updateOne: async (f, u) => { let d = c.find((x) => x._id === f._id); if (!d) c.push(d = { ...f }); Object.assign(d, u.$set); } }; } };
+}
+const camp = (id, sentDate, s) => ({ id, sentDate, statistics: s ? { globalStats: s } : {} });
+function fakeBrevo(list, detail = {}, fail) {
+  const calls = [];
+  return { calls, f: async (url, o) => {
+    const u = new URL(url), id = /emailCampaigns\/(\d+)/.exec(u.pathname); calls.push(u); assert.equal(o.method, undefined); assert.equal(o.headers['api-key'], 'k');
+    const ans = (status, j, h = {}) => ({ ok: status < 300, status, headers: new Headers(h), json: async () => j }), x = fail && fail(calls.length); if (x) return ans(x, { message: 'no' });
+    if (id) return ans(200, camp(+id[1], '', detail[id[1]]));
+    const from = +u.searchParams.get('offset'); return ans(200, { campaigns: list.slice(from, from + 100), count: list.length });
+  } };
+}
+const make = (b, db = memDb(), o = {}) => ({ db, api: createBrevo({ key: 'k', getDb: async () => db, fetchImpl: b.f, now: () => NOW, pause: async () => {}, ...o }) });
+
+test('Brevo: totals per month in Indian time, all pages, and the date range asked for', async () => {
+  assert.equal(istMonth('2026-11-30T18:29:59Z'), '2026-11'); assert.equal(istMonth('2026-11-30T18:30:00Z'), '2026-12'); assert.equal(istMonth(''), '');
+  const list = Array.from({ length: 120 }, (_, i) => camp(i + 1, '2026-12-05T10:00:00Z', { sent: 10, delivered: 9, uniqueClicks: 1 })); list.push(camp(999, '2026-11-10T10:00:00Z', { sent: 5, delivered: 4, uniqueClicks: 0 }));
+  const b = fakeBrevo(list), { api } = make(b), r = await api.byMonth('2026-11', '2026-12');
+  assert.deepEqual(r.months, { '2026-12': { outreach: 1080, messages: 1200, clicks: 120, campaigns: 120 }, '2026-11': { outreach: 4, messages: 5, clicks: 0, campaigns: 1 } }); assert.equal(b.calls.length, 2);
+  const p = b.calls[0].searchParams; assert.equal(p.get('status'), 'sent'); assert.equal(p.get('startDate'), '2026-10-31T18:30:00.000Z'); assert.ok(p.get('endDate') < NOW.toISOString());
+  await api.byMonth('2026-11', '2026-12'); assert.equal(b.calls.length, 2, 'kept for 15 minutes');
+});
+test('Brevo: campaigns older than the list statistics are read once and kept', async () => {
+  const old = camp(7, '2026-03-05T10:00:00Z', { sent: 0 }), b = fakeBrevo([old], { 7: { sent: 100, delivered: 90, uniqueClicks: 8 } }), { api, db } = make(b);
+  assert.deepEqual((await api.byMonth('2026-03', '2026-03')).months['2026-03'], { outreach: 90, messages: 100, clicks: 8, campaigns: 1 }); assert.equal(b.calls.length, 2);
+  const c = fakeBrevo([old]), again = make(c, db); assert.equal((await again.api.byMonth('2026-03', '2026-03')).months['2026-03'].messages, 100); assert.equal(c.calls.length, 1);
+});
+test('Brevo: missing numbers are never shown as 0 or as part of a month', async () => {
+  let r = await make(fakeBrevo([camp(1, '2026-12-05T10:00:00Z', null)])).api.byMonth('2026-12', '2026-12'); assert.deepEqual(r, { months: {}, blank: 1, unread: 0 });
+  r = await make(fakeBrevo([camp(1, '2026-03-05T10:00:00Z')], { 1: { sent: 1, delivered: 1 } }), memDb(), { budgetMs: -1 }).api.byMonth('2026-03', '2026-03'); assert.deepEqual(r, { months: {}, blank: 0, unread: 1 });
+});
+test('Brevo: waits when it is busy, says when the key is refused, and tries again after an error', async () => {
+  const one = [camp(1, '2026-12-05T10:00:00Z', { sent: 2, delivered: 2, uniqueClicks: 1 })];
+  assert.equal((await make(fakeBrevo(one, {}, (n) => n < 3 && 429)).api.byMonth('2026-12', '2026-12')).months['2026-12'].messages, 2);
+  const { api } = make(fakeBrevo(one, {}, (n) => n === 1 && 401)); await assert.rejects(api.byMonth('2026-12', '2026-12'), /did not accept/); assert.equal((await api.byMonth('2026-12', '2026-12')).months['2026-12'].clicks, 1);
+});
+test('prices', () => {
+  assert.deepEqual(cleanPrice({ plan: '1,500', perMessage: '0.8631' }), { plan: 1500, perMessage: 0.8631 }); assert.throws(() => cleanPrice({ plan: 'x' })); assert.throws(() => cleanPrice({ perMessage: -1 }));
+  const l = [{ medium: 'whatsapp', from: '2026-10', plan: 100, perMessage: 1 }, { medium: 'whatsapp', from: '2026-12', plan: 200, perMessage: null }, { medium: 'sms', from: '2026-01', plan: 5, perMessage: null }];
+  assert.equal(priceFor(l, 'whatsapp', '2026-09'), null); assert.equal(priceFor(l, 'whatsapp', '2026-11').plan, 100); assert.equal(priceFor(l, 'whatsapp', '2027-01').plan, 200);
+  assert.equal(priceCost(l[0], 10), 110); assert.equal(priceCost(l[0], null), null); assert.equal(priceCost(l[1], null), 200); assert.equal(priceCost({ plan: null, perMessage: null }, 5), null); assert.equal(priceCost(null, 5), null);
+});
+test('page data: typed beats automatic, saved prices give the cost, and an outage leaves the rest working', async (t) => {
+  let mail = async () => ({ months: { '2026-12': { outreach: 900, messages: 1000, clicks: 50 } }, blank: 0, unread: 0 });
+  const db = memDb(), c = createMediumCost({ getDb: async () => db, identity: (q) => ({ id: 'sam', role: q.headers.role, signedIn: true }), now: () => NOW, paid: async () => ({ rows: [], fxMissing: [] }), brevo: { ready: true, byMonth: () => mail() } });
+  const s = http.createServer((q, a) => c.handle(q, a, new URL(q.url, 'http://x'))); await new Promise((k) => s.listen(0, '127.0.0.1', k)); t.after(() => s.close());
+  const call = async (m, p, b, role = 'editor') => { const r = await fetch(`http://127.0.0.1:${s.address().port}/api/ask-cost${p}`, { method: m, headers: { role, 'Content-Type': 'application/json' }, body: b && JSON.stringify(b) }); return { code: r.status, j: await r.json() }; };
+  assert.equal((await call('PUT', '/prices', { month: '2026-12', email: { plan: 1 } }, 'viewer')).code, 403); assert.equal((await call('GET', '/prices')).code, 405);
+  assert.equal((await call('PUT', '/prices', { month: '2026-12', email: { plan: '2,000' }, whatsapp: { plan: '', perMessage: 'x' } })).code, 400); assert.equal(db.all.medium_prices, undefined);
+  assert.equal((await call('PUT', '/prices', { month: '2026-12', email: { plan: '2,000' }, whatsapp: { plan: '100', perMessage: '0.5' } })).code, 200);
+  let m = (await call('GET', '')).j.months[0]; assert.deepEqual(m.email, { cost: 2000, outreach: 900, messages: 1000, clicks: 50 }); assert.equal(m.whatsapp, null, 'per-message cost needs the number delivered'); assert.equal(m.typed.email.messages, null);
+  await call('PUT', '', { month: '2026-12', email: { clicks: '40' }, whatsapp: { messages: '148', outreach: '134' } });
+  const r = (await call('GET', '?from=2026-11&to=2026-12')).j; m = r.months[1]; assert.deepEqual(m.email, { cost: 2000, outreach: 900, messages: 1000, clicks: 40 }); assert.deepEqual(m.whatsapp, { cost: 167, outreach: 134, messages: 148, clicks: null }); assert.equal(r.months[0].email, null); assert.equal(r.prices.whatsapp.perMessage, 0.5); assert.equal(r.prices.sms, null);
+  mail = async () => { throw new Error('Brevo did not accept the saved key'); }; const d = await call('GET', ''); assert.equal(d.code, 200); assert.equal(d.j.months[0].email.messages, null); assert.match(d.j.notes[0], /did not accept/);
+});
+
+const html = fs.readFileSync(new URL('../../dashboard/TRITORC_Website_SEO_Dashboard.html', import.meta.url), 'utf8'), part = (a) => html.split(`// ${a}-BEGIN`)[1].split(`// ${a}-END`)[0];
+const { WAX, xlsxBuild } = vm.runInNewContext(part('WAX') + '\n' + part('XLSX') + '\n;({WAX,xlsxBuild})', { TextDecoder, TextEncoder, DecompressionStream, Response, Blob, DataView, Uint8Array, ArrayBuffer, document: {}, URL });
+const buf = (s) => new TextEncoder().encode(s).buffer, plain = (o) => JSON.parse(JSON.stringify(o)), T = { total: 5, sent: 3, delivered: 2, read: 1, failed: 2, pending: 0, other: 0 };
+test('Pabbly export: CSV', async () => {
+  assert.deepEqual(plain(WAX.csv('\ufeffa;b\r\n"x;""1""\ny";2\r\n\r\n')), [['a', 'b'], ['x;"1"\ny', '2']]);
+  assert.deepEqual(plain(await WAX.file(buf('Name,Mobile,Status,Error\n"Rao, A",1,Read,\nB,2,delivered,\nC,3,SENT,\nD,4,Failed,"not on ""WhatsApp"""\nE,5,failed,x\n'))), T);
+  assert.deepEqual(plain(await WAX.file(buf('Campaign: IEW\nName,Broadcast Status,Message Status\nA,Sent,Read\nB,Sent,Delivered\nC,Sent,Sent\nD,Sent,Failed\nE,Sent,Failed\n'))), T, 'the per-person status is used');
+  await assert.rejects(WAX.file(buf('Name,Mobile\nA,1\n')), /No column/); await assert.rejects(WAX.file(buf('Status\nRead\nRead\nRead\nRead\nRead\nBanana\n')), /1 of 6 rows/); await assert.rejects(WAX.file(buf('')), /No column/);
+});
+test('Pabbly export: Excel, stored and compressed', async () => {
+  const x = await (xlsxBuild([{ name: 'S', rows: [['Name', 'Status'], ['A & <b>', 'Read'], ['B', 'Delivered'], ['C', 'Sent'], ['D', 'Failed'], ['E', 'Failed']] }])).arrayBuffer(); assert.deepEqual(plain(await WAX.file(x)), T);
+  const { deflateRawSync } = await import('node:zlib'), enc = (s) => Buffer.from(s), parts = [], cen = []; let off = 0;
+  for (const [name, text] of [['xl/sharedStrings.xml', '<sst><si><t>Status</t></si><si><r><t>Re</t></r><r><t>ad</t></r></si><si><t>Delivered</t></si><si><t>Sent</t></si><si><t>Failed</t></si></sst>'], ['xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="1"><c r="A1"/><c r="C1" t="s"><v>0</v></c></row>' + [1, 2, 3, 4, 4].map((v, i) => `<row r="${i + 2}"><c r="A${i + 2}"><v>5</v></c><c r="B${i + 2}" s="1"/><c r="C${i + 2}" t="s"><v>${v}</v></c></row>`).join('') + '</sheetData></worksheet>']]) {
+    const d = deflateRawSync(enc(text)), n = enc(name), l = Buffer.alloc(30), c = Buffer.alloc(46); l.writeUInt32LE(0x04034b50); l.writeUInt16LE(8, 8); l.writeUInt16LE(n.length, 26); c.writeUInt32LE(0x02014b50); c.writeUInt16LE(8, 10); c.writeUInt32LE(d.length, 20); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(off, 42); parts.push(l, n, d); cen.push(c, n); off += 30 + n.length + d.length;
+  }
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50); end.writeUInt16LE(2, 10); end.writeUInt32LE(off, 16); const z = Buffer.concat([...parts, ...cen, end]);
+  assert.deepEqual(plain(await WAX.file(z.buffer.slice(z.byteOffset, z.byteOffset + z.length))), T);
+});

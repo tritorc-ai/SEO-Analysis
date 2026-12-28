@@ -1,0 +1,54 @@
+// Email campaign totals per month, read from Brevo (read only) for the "Cost of medium" page. Only totals leave this module: no names or addresses.
+// Counts marketing campaigns; automatic one-to-one e-mails (sign-in codes, reports) are not campaigns and are not counted.
+// Brevo's campaign list has statistics for the last 6 months only, so older campaigns are read one by one, once, and kept in medium_brevo.
+const BASE = 'https://api.brevo.com/v3', KEEP_MS = 15 * 60e3, OLD_MS = 150 * 864e5, AT_ONCE = 4;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** The month in India (yyyy-mm) of a Brevo date-time. */
+export const istMonth = (d) => { const t = Date.parse(d); return Number.isFinite(t) ? new Date(t + 330 * 60e3).toISOString().slice(0, 7) : ''; };
+const statsOf = (c) => { const g = (c.statistics || {}).globalStats; return g && +g.sent > 0 ? { sent: +g.sent, delivered: +g.delivered || 0, clicks: +(g.uniqueClicks ?? g.clickers) || 0 } : null; };
+
+export function createBrevo({ key = process.env.BREVO_API_KEY || '', getDb, fetchImpl = fetch, now = () => new Date(), pause = wait, budgetMs = 40_000 }) {
+  const cache = new Map();
+  async function get(path, params = {}) {
+    for (let i = 0; ; i++) {
+      const r = await fetchImpl(`${BASE}/${path}?${new URLSearchParams(params)}`, { headers: { 'api-key': key, accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
+      if (r.status === 429 && i < 3) { await pause(Math.min(10, Math.max(1, +r.headers.get('x-sib-ratelimit-reset') || 2)) * 1000); continue; }
+      const j = await r.json().catch(() => null); if (r.ok && j) return j;
+      throw new Error(r.status === 401 || r.status === 403 ? 'Brevo did not accept the saved key' : 'Brevo answered ' + r.status);
+    }
+  }
+  async function read(from, to) {
+    const t = now().getTime(), end = Date.parse(`${nextMonth(to)}-01T00:00:00+05:30`) - 1;
+    const range = { status: 'sent', startDate: new Date(`${from}-01T00:00:00+05:30`).toISOString(), endDate: new Date(Math.min(end, t - 1000)).toISOString() };
+    const list = [], limit = 100;
+    for (let offset = 0; offset < 5000; offset += limit) { const l = (await get('emailCampaigns', { ...range, statistics: 'globalStats', excludeHtmlContent: 'true', sort: 'desc', limit, offset })).campaigns || []; list.push(...l); if (l.length < limit) break; }
+    const months = {}, col = (await getDb()).collection('medium_brevo'), items = list.map((c) => ({ id: c.id, month: istMonth(c.sentDate || c.scheduledAt), old: t - Date.parse(c.sentDate || c.scheduledAt) > OLD_MS, s: statsOf(c) })).filter((c) => c.month >= from && c.month <= to);
+    const old = items.filter((c) => c.old), kept = old.length ? new Map((await col.find({ _id: { $in: old.map((c) => c.id) } }).toArray()).map((d) => [d._id, d])) : new Map();
+    const todo = old.filter((c) => { const k = kept.get(c.id); c.s = k ? (k.sent ? k : null) : null; return !k; }), stop = Date.now() + budgetMs;
+    const worker = async () => { for (let c; (c = todo.shift());) {
+      if (Date.now() > stop) { c.unread = true; continue; }
+      const s = statsOf(await get('emailCampaigns/' + c.id, { statistics: 'globalStats', excludeHtmlContent: 'true' })); c.s = s;
+      await col.updateOne({ _id: c.id }, { $set: { month: c.month, sent: 0, delivered: 0, clicks: 0, ...s, at: now() } }, { upsert: true });
+    } };
+    await Promise.all(Array.from({ length: AT_ONCE }, worker));
+    let blank = 0, unread = 0;
+    for (const c of items) {
+      const m = (months[c.month] ||= { outreach: 0, messages: 0, clicks: 0, campaigns: 0 });
+      if (c.unread) { unread++; m.part = true; } else if (!c.s) blank++; else { m.outreach += c.s.delivered; m.messages += c.s.sent; m.clicks += c.s.clicks; m.campaigns++; }
+    }
+    // a month that is not fully read yet, or whose campaigns have no numbers, shows nothing instead of a part of the truth
+    for (const m of Object.keys(months)) if (months[m].part || !months[m].campaigns) delete months[m];
+    return { months, blank, unread };
+  }
+  return {
+    ready: !!key,
+    /** { months: { 'yyyy-mm': { outreach, messages, clicks, campaigns } }, blank, unread }; kept for 15 minutes. */
+    async byMonth(from, to) {
+      const id = from + to, c = cache.get(id); if (c && now() - c.at < KEEP_MS) return c.p;
+      if (cache.size > 40) cache.clear();
+      const p = read(from, to), e = { at: now(), p }; cache.set(id, e); const drop = () => { if (cache.get(id) === e) cache.delete(id); };
+      p.then((r) => { if (r.unread) drop(); }, drop); return p;
+    },
+  };
+}
+const nextMonth = (m) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 1)).toISOString().slice(0, 7);
