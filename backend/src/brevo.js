@@ -4,7 +4,7 @@
 // Brevo's campaign list has statistics for the last 6 months only, so older campaigns are read one by one, once, and kept in medium_brevo.
 import https from 'node:https';
 
-const BASE = 'https://api.brevo.com/v3', KEEP_MS = 15 * 60e3, OLD_MS = 150 * 864e5, AT_ONCE = 4, STOPPED = ['suspended', 'cancelled', 'archive'];
+const BASE = 'https://api.brevo.com/v3', KEEP_MS = 15 * 60e3, OLD_MS = 150 * 864e5, AT_ONCE = 4, STOPPED = ['rejected', 'suspended', 'cancelled', 'archive'], YEAR_MS = 366 * 864e5;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** The month in India (yyyy-mm) of a Brevo date-time. */
 export const istMonth = (d) => { const t = Date.parse(d); return Number.isFinite(t) ? new Date(t + 330 * 60e3).toISOString().slice(0, 7) : ''; };
@@ -35,21 +35,23 @@ export function createBrevo({ key = process.env.BREVO_API_KEY || '', getDb, fetc
     const t = now().getTime(), end = Date.parse(`${nextMonth(to)}-01T00:00:00+05:30`) - 1;
     const range = { status: 'sent', startDate: new Date(`${from}-01T00:00:00+05:30`).toISOString(), endDate: new Date(Math.min(end, t - 1000)).toISOString() };
     const list = [], seen = new Set(), limit = 100;
-    const pages = async (which, stopped) => { for (let offset = 0; offset < 5000; offset += limit) { const l = (await get('emailCampaigns', { ...which, statistics: 'globalStats', excludeHtmlContent: 'true', sort: 'desc', limit, offset })).campaigns || []; for (const c of l) if (!seen.has(c.id)) { seen.add(c.id); list.push({ ...c, stopped }); } if (l.length < limit) break; } };
-    // Brevo takes a date range for sent campaigns only; the others are few and are picked by month below
-    await pages(range, false); await Promise.all(STOPPED.map((status) => pages({ status }, status !== 'archive')));
-    const months = {}, col = (await getDb()).collection('medium_brevo'), items = list.map((c) => ({ id: c.id, stopped: c.stopped, extra: c.status && c.status !== 'sent', month: istMonth(c.sentDate || c.scheduledAt), old: t - Date.parse(c.sentDate || c.scheduledAt) > OLD_MS, s: statsOf(c, c.stopped) })).filter((c) => c.month >= from && c.month <= to);
-    const old = items.filter((c) => c.old), kept = old.length ? new Map((await col.find({ _id: { $in: old.map((c) => c.id) } }).toArray()).map((d) => [d._id, d])) : new Map();
+    const pages = async (which, take, enough = () => false) => { for (let offset = 0; offset < 5000; offset += limit) { const l = (await get('emailCampaigns', { ...which, excludeHtmlContent: 'true', sort: 'desc', limit, offset })).campaigns || []; for (const c of l) if (take(c) && !seen.has(c.id)) { seen.add(c.id); list.push(c); } if (l.length < limit || enough(l.at(-1))) break; } };
+    // Brevo refuses "rejected" as a filter and gives only sent campaigns for a date range, so stopped ones are picked from the full list, newest first.
+    // It ends a year before the first month asked for: nothing waits longer than that between being written and being sent.
+    const first = Date.parse(range.startDate);
+    await Promise.all([pages({ ...range, statistics: 'globalStats' }, () => true), pages({}, (c) => STOPPED.includes(c.status), (c) => Date.parse(c.createdAt) < first - YEAR_MS)]);
+    const months = {}, col = (await getDb()).collection('medium_brevo'), items = list.map((c) => ({ id: c.id, status: c.status, stopped: STOPPED.includes(c.status), month: istMonth(c.sentDate || c.scheduledAt), old: t - Date.parse(c.sentDate || c.scheduledAt) > OLD_MS, s: statsOf(c) })).filter((c) => c.month >= from && c.month <= to);
+    const old = items.filter((c) => c.old || c.stopped), kept = old.length ? new Map((await col.find({ _id: { $in: old.map((c) => c.id) } }).toArray()).map((d) => [d._id, d])) : new Map();
     const todo = old.filter((c) => { const k = kept.get(c.id); c.s = k ? (k.sent ? k : null) : null; return !k; }), stop = Date.now() + budgetMs;
     const worker = async () => { for (let c; (c = todo.shift());) {
       if (Date.now() > stop) { c.unread = true; continue; }
-      const s = statsOf(await get('emailCampaigns/' + c.id, { statistics: 'globalStats', excludeHtmlContent: 'true' }), c.stopped); c.s = s;
-      await col.updateOne({ _id: c.id }, { $set: { month: c.month, sent: 0, delivered: 0, clicks: 0, ...s, at: now() } }, { upsert: true });
+      const s = statsOf(await get('emailCampaigns/' + c.id, { statistics: 'globalStats', excludeHtmlContent: 'true' }), c.stopped && c.status !== 'archive'); c.s = s;
+      if (c.old) await col.updateOne({ _id: c.id }, { $set: { month: c.month, sent: 0, delivered: 0, clicks: 0, ...s, at: now() } }, { upsert: true });
     } };
     await Promise.all(Array.from({ length: AT_ONCE }, worker));
     let blank = 0, unread = 0;
     for (const c of items) {
-      if (c.extra && !c.s && !c.unread) continue; // stopped before anything went out
+      if (c.stopped && !c.s && !c.unread) continue; // stopped before anything went out
       const m = (months[c.month] ||= { outreach: 0, messages: 0, clicks: 0, campaigns: 0 });
       if (c.unread) { unread++; m.part = true; } else if (!c.s) blank++; else { m.outreach += c.s.delivered; m.messages += c.s.sent; m.clicks += c.s.clicks; m.campaigns++; }
     }
