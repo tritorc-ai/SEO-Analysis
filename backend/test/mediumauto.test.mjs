@@ -2,9 +2,9 @@ import './env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import http from 'node:http';
 import vm from 'node:vm';
-import { createBrevo, istMonth } from '../src/brevo.js';
+import http from 'node:http';
+import { createBrevo, istMonth, getV4 } from '../src/brevo.js';
 import { cleanPrice, createMediumCost, priceCost, priceFor } from '../src/mediumcost.js';
 
 const NOW = new Date('2026-12-28T06:00:00Z');
@@ -83,4 +83,14 @@ test('Pabbly export: Excel, stored and compressed', async () => {
   }
   const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50); end.writeUInt16LE(2, 10); end.writeUInt32LE(off, 16); const z = Buffer.concat([...parts, ...cen, end]);
   assert.deepEqual(plain(await WAX.file(z.buffer.slice(z.byteOffset, z.byteOffset + z.length))), T);
+});
+
+test('Brevo is reached over IPv4 only, and the answer reads like a fetch answer', async () => {
+  let family, from; const srv = http.createServer((q, r) => { from = q.socket.remoteFamily; r.writeHead(q.headers['api-key'] === 'k' ? 200 : 401, { 'x-sib-ratelimit-reset': '7' }); r.end('{"name":"\u20b9"}'); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const url = `http://localhost:${srv.address().port}/`, via = (u, o, cb) => { family = o.family; return http.get(u, o, cb); };
+  try {
+    const ok = await getV4(url, { headers: { 'api-key': 'k' }, signal: AbortSignal.timeout(5000) }, via); assert.equal(family, 4); assert.equal(from, 'IPv4'); assert.equal(ok.ok, true); assert.deepEqual(await ok.json(), { name: '\u20b9' }); assert.equal(ok.headers.get('X-Sib-Ratelimit-Reset'), '7');
+    const no = await getV4(url, { headers: {} }, via); assert.equal(no.ok, false); assert.equal(no.status, 401);
+  } finally { srv.close(); }
+  await assert.rejects(getV4(url, {}, via));
 });

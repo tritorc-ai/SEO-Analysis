@@ -7,8 +7,9 @@ ENV_FILE="${ENV_FILE:-/etc/tritorc/api.env}"; BREVO_URL="${BREVO_URL:-https://ap
 read -rsp "Brevo API key (stays hidden), then Enter: " KEY || true; echo
 KEY="$(printf %s "$KEY" | sed 's/\x1b\[20[01]~//g' | tr -d '[:space:]"'"'")"
 [[ "$KEY" =~ ^[A-Za-z0-9_-]{20,200}$ ]] || { echo "That does not look like a Brevo API key (it starts with xkeysib-). Nothing was changed."; exit 1; }
+# -4: Brevo knows this server by its IPv4 address and blocks keys used from others
 # the key goes in through standard input, so it never shows in the process list
-CODE="$(printf 'header = "api-key: %s"\n' "$KEY" | curl -s -o /dev/null -w '%{http_code}' --max-time 20 -K - "$BREVO_URL/emailCampaigns?limit=1&status=sent" || true)"
+CODE="$(printf 'header = "api-key: %s"\n' "$KEY" | curl -4 -s -o /dev/null -w '%{http_code}' --max-time 20 -K - "$BREVO_URL/emailCampaigns?limit=1&status=sent" || true)"
 if [ "$CODE" != 200 ]; then
   echo "Brevo did not accept it (answer $CODE). Nothing was changed."
   [ "$CODE" = 401 ] && echo "Check the key. If Brevo limits which addresses may use it (Security > Authorised IPs), add this server's address there."

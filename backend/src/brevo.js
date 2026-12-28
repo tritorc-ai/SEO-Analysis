@@ -1,13 +1,23 @@
 // Email campaign totals per month, read from Brevo (read only) for the "Cost of medium" page. Only totals leave this module: no names or addresses.
 // Counts marketing campaigns; automatic one-to-one e-mails (sign-in codes, reports) are not campaigns and are not counted.
 // Brevo's campaign list has statistics for the last 6 months only, so older campaigns are read one by one, once, and kept in medium_brevo.
+import https from 'node:https';
+
 const BASE = 'https://api.brevo.com/v3', KEEP_MS = 15 * 60e3, OLD_MS = 150 * 864e5, AT_ONCE = 4;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** The month in India (yyyy-mm) of a Brevo date-time. */
 export const istMonth = (d) => { const t = Date.parse(d); return Number.isFinite(t) ? new Date(t + 330 * 60e3).toISOString().slice(0, 7) : ''; };
 const statsOf = (c) => { const g = (c.statistics || {}).globalStats; return g && +g.sent > 0 ? { sent: +g.sent, delivered: +g.delivered || 0, clicks: +(g.uniqueClicks ?? g.clickers) || 0 } : null; };
 
-export function createBrevo({ key = process.env.BREVO_API_KEY || '', getDb, fetchImpl = fetch, now = () => new Date(), pause = wait, budgetMs = 40_000 }) {
+/** A GET over IPv4 only. Brevo blocks keys used from addresses it does not know, and it knows this server by its IPv4 address; plain fetch would go out over IPv6. */
+export const getV4 = (url, { headers, signal } = {}, request = https.get) => new Promise((resolve, reject) => {
+  request(url, { headers, signal, family: 4 }, (res) => {
+    const parts = []; res.on('data', (d) => parts.push(d)); res.on('error', reject);
+    res.on('end', () => resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, headers: { get: (n) => res.headers[n.toLowerCase()] ?? null }, json: async () => JSON.parse(Buffer.concat(parts).toString('utf8')) }));
+  }).on('error', reject);
+});
+
+export function createBrevo({ key = process.env.BREVO_API_KEY || '', getDb, fetchImpl = getV4, now = () => new Date(), pause = wait, budgetMs = 40_000 }) {
   const cache = new Map();
   async function get(path, params = {}) {
     for (let i = 0; ; i++) {
