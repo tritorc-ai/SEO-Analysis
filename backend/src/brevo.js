@@ -1,13 +1,17 @@
 // Email campaign totals per month, read from Brevo (read only) for the "Cost of medium" page. Only totals leave this module: no names or addresses.
 // Counts marketing campaigns; automatic one-to-one e-mails (sign-in codes, reports) are not campaigns and are not counted.
+// Campaigns Brevo stopped partway ("Rejected"), cancelled or archived count too when emails had already gone out. Clicks include bots: the API has no count without them.
 // Brevo's campaign list has statistics for the last 6 months only, so older campaigns are read one by one, once, and kept in medium_brevo.
 import https from 'node:https';
 
-const BASE = 'https://api.brevo.com/v3', KEEP_MS = 15 * 60e3, OLD_MS = 150 * 864e5, AT_ONCE = 4;
+const BASE = 'https://api.brevo.com/v3', KEEP_MS = 15 * 60e3, OLD_MS = 150 * 864e5, AT_ONCE = 4, STOPPED = ['suspended', 'cancelled', 'archive'];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** The month in India (yyyy-mm) of a Brevo date-time. */
 export const istMonth = (d) => { const t = Date.parse(d); return Number.isFinite(t) ? new Date(t + 330 * 60e3).toISOString().slice(0, 7) : ''; };
-const statsOf = (c) => { const g = (c.statistics || {}).globalStats; return g && +g.sent > 0 ? { sent: +g.sent, delivered: +g.delivered || 0, clicks: +(g.uniqueClicks ?? g.clickers) || 0 } : null; };
+/** What a stopped campaign really sent: its "sent" can be the whole list, so it is what was delivered or bounced. */
+const reallySent = (s, g) => { const out = s.delivered + (+g.softBounces || 0) + (+g.hardBounces || 0); return out > 0 ? { ...s, sent: Math.min(s.sent, out) } : null; };
+const statsOf = (c, stopped) => { const s = totals(c); return s && stopped ? reallySent(s, c.statistics.globalStats) : s; };
+const totals = (c) => { const g = (c.statistics || {}).globalStats; return g && +g.sent > 0 ? { sent: +g.sent, delivered: +g.delivered || 0, clicks: +(g.uniqueClicks ?? g.clickers) || 0 } : null; };
 
 /** A GET over IPv4 only. Brevo blocks keys used from addresses it does not know, and it knows this server by its IPv4 address; plain fetch would go out over IPv6. */
 export const getV4 = (url, { headers, signal } = {}, request = https.get) => new Promise((resolve, reject) => {
@@ -30,19 +34,22 @@ export function createBrevo({ key = process.env.BREVO_API_KEY || '', getDb, fetc
   async function read(from, to) {
     const t = now().getTime(), end = Date.parse(`${nextMonth(to)}-01T00:00:00+05:30`) - 1;
     const range = { status: 'sent', startDate: new Date(`${from}-01T00:00:00+05:30`).toISOString(), endDate: new Date(Math.min(end, t - 1000)).toISOString() };
-    const list = [], limit = 100;
-    for (let offset = 0; offset < 5000; offset += limit) { const l = (await get('emailCampaigns', { ...range, statistics: 'globalStats', excludeHtmlContent: 'true', sort: 'desc', limit, offset })).campaigns || []; list.push(...l); if (l.length < limit) break; }
-    const months = {}, col = (await getDb()).collection('medium_brevo'), items = list.map((c) => ({ id: c.id, month: istMonth(c.sentDate || c.scheduledAt), old: t - Date.parse(c.sentDate || c.scheduledAt) > OLD_MS, s: statsOf(c) })).filter((c) => c.month >= from && c.month <= to);
+    const list = [], seen = new Set(), limit = 100;
+    const pages = async (which, stopped) => { for (let offset = 0; offset < 5000; offset += limit) { const l = (await get('emailCampaigns', { ...which, statistics: 'globalStats', excludeHtmlContent: 'true', sort: 'desc', limit, offset })).campaigns || []; for (const c of l) if (!seen.has(c.id)) { seen.add(c.id); list.push({ ...c, stopped }); } if (l.length < limit) break; } };
+    // Brevo takes a date range for sent campaigns only; the others are few and are picked by month below
+    await pages(range, false); await Promise.all(STOPPED.map((status) => pages({ status }, status !== 'archive')));
+    const months = {}, col = (await getDb()).collection('medium_brevo'), items = list.map((c) => ({ id: c.id, stopped: c.stopped, extra: c.status && c.status !== 'sent', month: istMonth(c.sentDate || c.scheduledAt), old: t - Date.parse(c.sentDate || c.scheduledAt) > OLD_MS, s: statsOf(c, c.stopped) })).filter((c) => c.month >= from && c.month <= to);
     const old = items.filter((c) => c.old), kept = old.length ? new Map((await col.find({ _id: { $in: old.map((c) => c.id) } }).toArray()).map((d) => [d._id, d])) : new Map();
     const todo = old.filter((c) => { const k = kept.get(c.id); c.s = k ? (k.sent ? k : null) : null; return !k; }), stop = Date.now() + budgetMs;
     const worker = async () => { for (let c; (c = todo.shift());) {
       if (Date.now() > stop) { c.unread = true; continue; }
-      const s = statsOf(await get('emailCampaigns/' + c.id, { statistics: 'globalStats', excludeHtmlContent: 'true' })); c.s = s;
+      const s = statsOf(await get('emailCampaigns/' + c.id, { statistics: 'globalStats', excludeHtmlContent: 'true' }), c.stopped); c.s = s;
       await col.updateOne({ _id: c.id }, { $set: { month: c.month, sent: 0, delivered: 0, clicks: 0, ...s, at: now() } }, { upsert: true });
     } };
     await Promise.all(Array.from({ length: AT_ONCE }, worker));
     let blank = 0, unread = 0;
     for (const c of items) {
+      if (c.extra && !c.s && !c.unread) continue; // stopped before anything went out
       const m = (months[c.month] ||= { outreach: 0, messages: 0, clicks: 0, campaigns: 0 });
       if (c.unread) { unread++; m.part = true; } else if (!c.s) blank++; else { m.outreach += c.s.delivered; m.messages += c.s.sent; m.clicks += c.s.clicks; m.campaigns++; }
     }
