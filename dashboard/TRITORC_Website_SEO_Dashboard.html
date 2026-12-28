@@ -2138,6 +2138,8 @@ body[data-theme="dark"] .mcw,body[data-theme="dark"] .mcl{color:#6EE7B7}
 .mcb.no{background:var(--surface-2);color:var(--muted)}.mcb.no .dot{opacity:.55}.mcb.no .sub{font-weight:500}
 .mct{height:6px;margin:8px 0 2px;border-radius:3px;background:var(--surface-2);overflow:hidden}.mct i{display:block;height:100%;min-width:6px;border-radius:3px}.mcb .mct+.sub{margin-top:6px}
 .mcst{display:inline-flex;align-items:center;gap:8px}.mcst>span{min-width:130px;text-align:center;font-size:13px}.mcst>span .sub{display:block}.mcar{padding:8px}.mcar:disabled{opacity:.35;cursor:not-allowed}.mcsl input{cursor:pointer}[data-theme="dark"] .mcsl input{color-scheme:dark}.mcsl select,.mcsl input{padding:5px 8px;min-width:0;width:auto;font-size:12.5px}
+.mcy{background:none;border:0;padding:2px 0;font:inherit;font-size:12px;color:var(--muted);cursor:pointer;text-align:inherit}.mcy:hover{color:var(--accent)}.mcy i{display:inline-block;width:13px;height:13px;margin-left:5px;border:1px solid currentColor;border-radius:50%;font-size:9.5px;font-weight:600;font-style:normal;line-height:13px;text-align:center;vertical-align:1px}
+.mcyd{width:min(430px,calc(100vw - 32px));max-height:80vh;overflow:auto;box-sizing:border-box;padding:20px 22px;border:1px solid var(--border);border-radius:14px;background:var(--surface);color:var(--text);box-shadow:0 18px 50px rgba(0,0,0,.28)}.mcyd::backdrop{background:rgba(10,18,32,.45)}.mcyd h3{margin:0 0 12px;font-size:16px}.mcye{margin-bottom:14px;font-size:13.5px}.mcye p{margin:4px 0 0;line-height:1.5}
 .mcs{display:block;min-width:800px}@media(max-width:520px){#mcTrend .seg button{padding-left:7px;padding-right:7px;font-size:11.5px}}.mcs text{font-size:12px}
 </style>
 <script>
@@ -2150,7 +2152,32 @@ var mName=function(m){return new Date(m+'-01T00:00:00Z').toLocaleDateString('en-
 var shift=function(m,n){var d=new Date(m+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);return d.toISOString().slice(0,7)};
 var rs=function(v){return'\u20b9'+v.toLocaleString('en-IN',v<100?{minimumFractionDigits:2,maximumFractionDigits:2}:{maximumFractionDigits:0})};
 var noAds=function(ms){return D.metaRead!==false&&!ms.some(function(x){return x.meta})};
-var none=function(m,k,ms){return'<span class="sub">'+(m==='meta'&&noAds(ms||D.months)?'No ads recorded':m==='meta'||(m==='email'&&D.brevo&&k!=='cost')?'Not available':m==='whatsapp'&&k==='clicks'?'Not reported':'Not entered')+'</span>'};
+/* why a figure is empty: a short label and a plain explanation. day: single days are shown; sum: the plain number, not a cost per something */
+var WHAT={cost:'cost',outreach:'people reached',clicks:'clicks',messages:'messages',leads:'leads'},WHYS=[];
+function why(m,k,ms,day,sum){
+  var cnt=total(m,k,ms).v,cost=total(m,'cost',ms).v,months=day&&HIST&&HIST.months||ms;
+  if(m==='meta'){
+    if(D.metaRead===false)return['Not available','The Meta numbers could not be read just now. Reload the page in a few minutes.'];
+    if(noAds(ms))return['No ads recorded',day?'On some days no ads were running.':'No Meta ads ran in this time, as far as the connected ad account shows.'];
+    if(cnt===0)return['No '+WHAT[k],'Ads ran, but they brought no '+WHAT[k]+(day?' on some days.':' in this time.')];
+    return['Not available','Meta\u2019s numbers for this time are not complete.']}
+  if(k==='leads')return['Leads not counted','This page only gets lead numbers from Meta.'];
+  if(m==='whatsapp'&&k==='clicks'&&total(m,k,months).v==null)return['Clicks not counted','Pabbly, which sends the WhatsApp messages, does not count clicks.'];
+  if(day&&k!=='cost')return['Monthly only','You pay for this by the month, so there is no price for a single day. Click Month to see it.'];
+  if(!sum&&cnt===0)return[k==='clicks'?'No clicks':'None sent',k==='clicks'?'Nobody clicked in this time.':'No messages were sent in this time.'];
+  if(k==='cost'||(!sum&&cnt!=null&&cost==null))return['Cost not entered','No price is saved for this time. It can be added under \u201cPrices\u201d.'];
+  if(m==='email'&&D.brevo)return['Not available','No campaign went out in this time, or Brevo\u2019s numbers are still loading.'];
+  return['Not entered','Nobody has typed this number in yet. It can be added under \u201cEnter numbers\u201d.']}
+/* an empty figure is a button that explains itself */
+function empty(m,k,ms,sum){var w=why(m,k,ms||D.months,false,sum),i=WHYS.push([m,w])-1;return'<button type="button" class="mcy" data-why="'+i+'" aria-haspopup="dialog">'+w[0]+'<i aria-hidden="true">?</i></button>'}
+function explain(items){var d=q('#mcWhy');if(!d||d.open)return;
+  var by={},out=[];items.forEach(function(x){var g=by[x[1][0]];if(!g)out.push(g=by[x[1][0]]={w:x[1],m:[]});g.m.push(x[0])});/* media with the same reason share one entry */
+  d.innerHTML='<h3>Why is this empty?</h3>'+out.map(function(g){return'<div class="mcye"><b>'+g.m.map(function(m){return'<i class="dot" style="background:var(--mc-'+m+')"></i>'+MED.find(function(x){return x[0]===m})[1]}).join(' &nbsp;')+'</b><p><b>'+g.w[0]+'.</b> '+g.w[1]+'</p></div>'}).join('')+'<button type="button" class="b pri">Got it</button>';
+  d.querySelector('button').onclick=function(){d.close()};d.onclick=function(e){if(e.target===d)d.close()};d.showModal()}
+/* what is empty in the chart now: every reason once. gone: media without a single figure in it */
+var GAPS=[],GONE=false;
+/* opens by itself the first time somebody chooses a view in which a medium is missing altogether */
+function hint(){if(!GONE||!GAPS.length)return;var k='mcWhy:'+(TBY==='day'?'day':'time')+':'+TREND,seen;try{seen=localStorage.getItem(k);localStorage.setItem(k,'1')}catch(e){seen='1'}if(!seen)explain(GAPS)}
 async function call(method,path,body){
   var r,j=null;try{r=await fetch(API_BASE+'/api/ask-cost'+path,{method:method,credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined})}catch(e){throw new Error('Could not reach the dashboard server. Check your connection and try again.')}
   try{j=await r.json()}catch(e){throw new Error(r.redirected||r.status==401?'Your sign-in has expired. Reload the page and sign in again.':'The server sent an unexpected answer (status '+r.status+').')}
@@ -2178,7 +2205,7 @@ function compare(){
     if(SHOW.hide)x=x.filter(function(v){return v.r.v!=null});
     return'<section class="mcc"><header><div><h3>Cost '+r[1].toLowerCase()+'</h3><div class="sub">'+UNIT[k][1]+'</div></div>'+(win?'<span class="mcw" title="Lowest">'+win.m[1]+' '+rs(low)+'</span>':'')+'</header>'
      +(x.map(function(o){var m=o.m,v=o.r,bot=botRate(m[0],k),dot='<i class="dot" style="background:var(--mc-'+m[0]+')"></i>';
-      if(v.v==null)return'<div class="mcb no"><div><span>'+dot+m[1]+'</span>'+(v.zero?'<span class="sub">None recorded</span>':none(m[0],total(m[0],k).v==null?k:'cost'))+'</div></div>';
+      if(v.v==null)return'<div class="mcb no"><div><span>'+dot+m[1]+'</span>'+empty(m[0],k)+'</div></div>';
       return'<div class="mcb'+(o===win?' low':'')+'"><div><span>'+dot+m[1]+(o===win?'<span class="mcl">Lowest</span>':'')+'</span><b>'+rs(v.v)+'</b></div><div class="mct"><i style="width:'+(mx?v.v/mx*100:0)+'%;background:var(--mc-'+m[0]+')"></i></div>'
        +(SHOW.math?'<div class="sub">'+rs(v.c)+' \u00f7 '+num(v.n)+' '+UNIT[k][0]+'</div>':'')+(bot?'<div class="sub">Clicks include bots</div>':'')+part(v.used)+'</div>'}).join('')||'<div class="sub">No figures yet.</div>')+'</section>'}).join('')+'</div>'}
 /* the table: with several months chosen, one table per month (newest first) with arrows, or all of them added up */
@@ -2186,8 +2213,8 @@ var NUM={at:0,all:false};
 function numTable(ms){
   var inc=function(m,k){return botRate(m,k,ms)?'<div class="sub">includes bots</div>':''},best={};RATE.forEach(function(r){best[r[0]]=lowest(r[0],ms)});
   return'<div class="scroll"><table><thead><tr><th>Medium</th>'+RATE.map(function(r){return'<th class="n">'+r[1]+'</th>'}).join('')+COL.map(function(c,i){return'<th class="n">'+(i?c[1]:'Total cost')+'</th>'}).join('')+'</tr></thead><tbody>'+MED.map(function(m){var L=total(m[0],'leads',ms).v,l=rate(m[0],'leads',ms).v;return'<tr><td><b>'+m[1]+'</b>'+(L==null?'':'<div class="sub">'+num(L)+(L===1?' lead':' leads')+(l==null?'':' at '+rs(l)+' each')+'</div>')+'</td>'
-     +RATE.map(function(r){var x=rate(m[0],r[0],ms);return'<td class="n">'+(x.v!=null?'<b>'+rs(x.v)+'</b>'+(x.v===best[r[0]]&&!inc(m[0],r[0])?'<div class="sub up">lowest</div>':'')+inc(m[0],r[0])+part(x.used,ms):x.zero?'<span class="sub">None recorded</span>':none(m[0],total(m[0],r[0],ms).v==null?r[0]:'cost',ms))+'</td>'}).join('')
-     +COL.map(function(c){var t=total(m[0],c[0],ms);return'<td class="n">'+(t.v==null?none(m[0],c[0],ms):(c[0]==='cost'?rs(t.v):num(t.v))+inc(m[0],c[0])+part(t.used,ms))+'</td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div>'}
+     +RATE.map(function(r){var x=rate(m[0],r[0],ms);return'<td class="n">'+(x.v!=null?'<b>'+rs(x.v)+'</b>'+(x.v===best[r[0]]&&!inc(m[0],r[0])?'<div class="sub up">lowest</div>':'')+inc(m[0],r[0])+part(x.used,ms):empty(m[0],r[0],ms))+'</td>'}).join('')
+     +COL.map(function(c){var t=total(m[0],c[0],ms);return'<td class="n">'+(t.v==null?empty(m[0],c[0],ms,true):(c[0]==='cost'?rs(t.v):num(t.v))+inc(m[0],c[0])+part(t.used,ms))+'</td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div>'}
 function nums(focus){
   var b=q('#mcNums'),n=D.months.length;if(!b)return;NUM.at=Math.min(NUM.at,n-1);
   var x=D.months[n-1-NUM.at],title=n>1&&NUM.all?n+' months to '+mName(D.months[n-1].month):mName(x.month),arrow=function(d,label,path,off){return'<button type="button" class="mcg mcar" data-go="'+d+'" aria-label="'+label+'" title="'+label+'"'+(off?' disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg></button>'};
@@ -2230,21 +2257,24 @@ function trend(){
   var ctl='<div class="tcb">'+seg('What to show',TMET,k,'t')+'</div><div class="tcb">'+seg('Period',[['3','3M'],['6','6M'],['12','1Y']],pre,'p')+pick('a','From',R.a)+pick('b','To',R.b)+seg('Group by',[['day','Day'],['month','Month'],['quarter','Quarter'],['year','Year']],TBY,'g')+'</div>',body;
   if(HIST.err)body='<div class="sub">'+escH(HIST.err)+'</div>';else{
   var day=TBY==='day',ms=day?dayRows(HIST,R):HIST.months,gs=groups(ms),full=gs.map(function(g){return MED.map(function(m){return grpVal(g,m[0],k)})}),all=full.map(function(r){return r.map(function(c){return c.v})}),nums=[].concat.apply([],all).filter(function(v){return v!=null}),some=function(i,j){var u=full[i][j].used,n=gs[i].ms.length;return u<n?' ('+u+' of '+n+' months)':''};
-  if(!nums.length||!Math.max.apply(null,nums))body='<div class="sub">'+(noAds(ms)&&(day||k==='leads')&&k!=='cost'?'No Meta ads are recorded in '+(day&&!whole(R)?'these days':R.from===R.to?mName(R.to):'these months')+'.':'No figures yet for these '+(day?'days':'months')+'.')+(day&&k!=='cost'&&k!=='leads'?' Email and WhatsApp have this figure per month, not per day.':'')+(k==='leads'?' Only Meta reports leads.':'')+'</div>';
+  GAPS=[];GONE=false;MED.forEach(function(m,j){var got={},any=false;gs.forEach(function(g,i){if(all[i][j]!=null){any=true;return}var w=why(m[0],k,g.ms,day);if(!got[w[0]]){got[w[0]]=1;GAPS.push([m[0],w])}});if(!any)GONE=true});
+  var ask=GAPS.length?' <button type="button" class="mcy" id="mcAsk" aria-haspopup="dialog">Why are some figures empty?<i aria-hidden="true">?</i></button>':'';
+  if(!nums.length||!Math.max.apply(null,nums))body='<div class="sub">'+(noAds(ms)&&(day||k==='leads')&&k!=='cost'?'No Meta ads are recorded in '+(day&&!whole(R)?'these days':R.from===R.to?mName(R.to):'these months')+'.':'No figures yet for these '+(day?'days':'months')+'.')+ask+'</div>';
   else{
     var H=300,L=70,T=22,B=30,wide=day&&gs.length>46,G=wide?64:8,W=wide?L+G+gs.length*20:1000,top=niceTop(Math.max.apply(null,nums)),y=function(v){return H-B-v/top*(H-B-T)},bw=(W-L-G)/gs.length,gap=2*(MED.length-1),cw=Math.min(24,(bw*.8-gap)/MED.length),key=++TTK,ax=function(v){return top<100?rs(v):'\u20b9'+(v>=1e5?+(v/1e5).toFixed(1)+' L':v.toLocaleString('en-IN'))};
-    TTD[key]={k:'b',W:W,bw:bw,xs:gs.map(function(_,i){return L+i*bw+bw/2}),tips:gs.map(function(x,i){return{l:x.long,v:MED.map(function(m,j){return{n:m[1],c:'var(--mc-'+m[0]+')',t:all[i][j]==null?(m[0]==='meta'&&noAds(x.ms)?'No ads recorded':'No figure'):rs(all[i][j])+some(i,j)}})}})};
+    TTD[key]={k:'b',W:W,bw:bw,xs:gs.map(function(_,i){return L+i*bw+bw/2}),tips:gs.map(function(x,i){return{l:x.long,v:MED.map(function(m,j){return{n:m[1],c:'var(--mc-'+m[0]+')',t:all[i][j]==null?why(m[0],k,x.ms,day)[0]:rs(all[i][j])+some(i,j)}})}})};
     var s='<svg class="mcs" viewBox="0 0 '+W+' '+H+'" width="'+(wide?W:'100%')+'" data-tt="'+key+'" role="img" aria-label="'+lab+' by '+TBY+' and medium. The numbers are in the table below.">';
     [0,.25,.5,.75,1].forEach(function(z){var v=top*z;s+='<line x1="'+L+'" x2="'+(W-G)+'" y1="'+y(v)+'" y2="'+y(v)+'" stroke="var(--border)"/><text x="'+(L-8)+'" y="'+(y(v)+4)+'" text-anchor="end">'+(v?ax(v):'\u20b90')+'</text>'+(wide?'<text x="'+(W-G+8)+'" y="'+(y(v)+4)+'">'+(v?ax(v):'\u20b90')+'</text>':'')});
     s+='<g class="ttg" style="display:none;pointer-events:none"><rect y="'+T+'" width="'+bw+'" height="'+(H-B-T)+'" fill="var(--accent)" opacity=".08"/></g>';
     gs.forEach(function(x,i){var x0=L+i*bw+(bw-cw*MED.length-gap)/2;s+='<text x="'+(L+i*bw+bw/2)+'" y="'+(H-10)+'" text-anchor="middle">'+x.short+(x.now&&gs.length<8?' (so far)':'')+'</text>';
       MED.forEach(function(m,j){var v=all[i][j];if(v==null)return;var h=v?Math.max(2,H-B-y(v)):0,c=Math.min(4,h,cw/2),a=x0+j*(cw+2),z=H-B;s+='<path fill="var(--mc-'+m[0]+')" d="M'+a+' '+z+'V'+(z-h+c)+'q0 '+-c+' '+c+' '+-c+'h'+(cw-2*c)+'q'+c+' 0 '+c+' '+c+'V'+z+'z"/>'})});
-    body='<div class="scroll">'+s+'</svg></div><div class="leg">'+MED.map(function(m){return'<span><i class="dot" style="background:var(--mc-'+m[0]+')"></i>'+m[1]+'</span>'}).join('')+'</div><div class="sub" style="margin-top:4px">'+(!day?'A '+TBY+' with no column has no figure yet.'+(noAds(ms)?' No Meta ads are recorded in these months.':''):k==='cost'?'Meta ads show what was spent each day'+(noAds(ms)?', but none are recorded here':'; a day with no column had no ads')+'. Email and WhatsApp are paid by the month, so their cost is split equally over the days.':k==='leads'?'Only Meta reports leads. A day with no column had none.':'Only Meta is shown: Email and WhatsApp are paid by the month, so choose Month to see them.')+(k==='leads'&&!day?' Only Meta reports leads.':'')+(!day&&!whole(R)?' Whole months are shown. For exact dates choose Day (up to 92 days).':'')+(!day&&k==='clicks'&&bots(ms)?' Email clicks include bots, so its real cost per click is higher.':'')+'</div>'
+    body='<div class="scroll">'+s+'</svg></div><div class="leg">'+MED.map(function(m){return'<span><i class="dot" style="background:var(--mc-'+m[0]+')"></i>'+m[1]+'</span>'}).join('')+'</div><div class="sub" style="margin-top:4px">'+(!day?'A '+TBY+' with no column has no figure yet.'+(noAds(ms)?' No Meta ads are recorded in these months.':''):k==='cost'?'Meta ads show what was spent each day'+(noAds(ms)?', but none are recorded here':'; a day with no column had no ads')+'. Email and WhatsApp are paid by the month, so their cost is split equally over the days.':'Only Meta has this figure for single days.')+(!day&&!whole(R)?' Whole months are shown. For exact dates choose Day (up to 92 days).':'')+(!day&&k==='clicks'&&bots(ms)?' Email clicks include bots, so its real cost per click is higher.':'')+ask+'</div>'
       +'<details'+(TOPEN?' open':'')+'><summary>Show these numbers as a table</summary><div class="scroll"><table><thead><tr><th>'+TBY.charAt(0).toUpperCase()+TBY.slice(1)+'</th>'+MED.map(function(m){return'<th class="n">'+m[1]+'</th>'}).join('')+'</tr></thead><tbody>'+gs.map(function(x,i){return'<tr><td style="white-space:nowrap">'+x.long+'</td>'+all[i].map(function(v,j){return'<td class="n">'+(v==null?'<span class="sub">\u2013</span>':rs(v)+(some(i,j)?'<div class="sub">'+some(i,j).trim().slice(1,-1)+'</div>':''))+'</td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div></details>'}}
   b.innerHTML=ctl+body;b.style.opacity='';var sc=b.querySelector(".mcs"),d=b.querySelector("details");if(sc)sc.parentNode.scrollLeft=sc.parentNode.scrollWidth;if(d)d.ontoggle=function(){TOPEN=d.open};
+  var wy=q('#mcAsk');if(wy)wy.onclick=function(){explain(GAPS)};
   var back=function(s){var e=q('#mcTrend '+s);if(e)e.focus()};
-  b.querySelectorAll('[data-t]').forEach(function(x){x.onclick=function(){TREND=x.dataset.t;trend();back('[data-t='+TREND+']')}});
-  b.querySelectorAll('[data-g]').forEach(function(x){x.onclick=async function(){TBY=x.dataset.g;await loadTrend(seq);back('[data-g='+TBY+']')}});
+  b.querySelectorAll('[data-t]').forEach(function(x){x.onclick=function(){TREND=x.dataset.t;trend();back('[data-t='+TREND+']');hint()}});
+  b.querySelectorAll('[data-g]').forEach(function(x){x.onclick=async function(){TBY=x.dataset.g;await loadTrend(seq);back('[data-g='+TBY+']');hint()}});
   b.querySelectorAll('[data-p]').forEach(function(x){x.onclick=async function(){if(+x.dataset.p>3&&TBY==='day')TBY='month';TF={a:shift(D.thisMonth,1-x.dataset.p)+'-01',b:D.today};await loadTrend(seq);back('[data-p="'+x.dataset.p+'"]')}});
   b.querySelectorAll('[data-r]').forEach(function(x){var was=x.value,keys=false,use=async function(){if(x.value===was)return;if(!x.value||!x.checkValidity()){x.value=was;return}was=x.value;pickDate(x.dataset.r,x.value);await loadTrend(seq);back('[data-r='+x.dataset.r+']')};
     /* typed dates count when the field is left or Enter is pressed; a date clicked in the calendar counts at once */
@@ -2256,9 +2286,9 @@ async function loadTrend(my){
   else if(TBY!=='day'&&D.months[0].month===R.from&&D.months[D.months.length-1].month===R.to)h={months:D.months};
   else{if(b)b.style.opacity=.5;try{var a=await call('GET','?from='+R.from+'&to='+R.to+(TBY==='day'?'&days=1':''));h={months:a.months,metaDays:a.metaDays,of:D,from:R.from,to:R.to}}catch(e){h={err:e.message}}}
   if(my===seq&&mine===tseq){HIST=h;trend()}}
-VIEWS.medcost=function(){return head('Reports','Cost of medium','What one outreach, one click and one message cost on Email, WhatsApp and Meta, side by side.')+'<div id="mcPage"><div class="sub">Loading\u2026</div></div>'};
+VIEWS.medcost=function(){return head('Reports','Cost of medium','What one outreach, one click and one message cost on Email, WhatsApp and Meta, side by side.')+'<div id="mcPage"><div class="sub">Loading\u2026</div></div><dialog id="mcWhy" class="mcyd" aria-label="Why is this empty?"></dialog>'};
 function draw(msg){
-  var b=q('#mcPage');if(!b||!D)return;var one=D.months.length===1,last=D.months[D.months.length-1].month,opt=[];for(var i=0;i<13;i++)opt.push(shift(D.thisMonth,-i));
+  var b=q('#mcPage');if(!b||!D)return;WHYS=[];var one=D.months.length===1,last=D.months[D.months.length-1].month,opt=[];for(var i=0;i<13;i++)opt.push(shift(D.thisMonth,-i));
   var bot=bots(D.months);
   b.innerHTML='<div class="fbar" style="margin-top:0"><label class="sub">Show<br><select id="mcPer">'+[['1','One month'],['3','3 months'],['6','6 months'],['12','12 months']].map(function(o){return'<option value="'+o[0]+'"'+(o[0]===PER?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select></label> <label class="sub">'+(one?'Month':'Up to')+'<br><select id="mcMon">'+opt.map(function(m){return'<option value="'+m+'"'+(m===last?' selected':'')+'>'+mName(m)+(m===D.thisMonth?' (so far)':'')+'</option>'}).join('')+'</select></label></div>'
    +D.notes.map(function(n){return'<div class="note">'+escH(n)+'</div>'}).join('')
@@ -2297,6 +2327,7 @@ async function load(msg){var my=++seq,to=MON,p='';if(to)p='?from='+shift(to,1-PE
   document.querySelectorAll('#mcForm button,#mcPrice button,#mcWa').forEach(function(x){x.disabled=true});var pg=q('#mcPage');if(pg){pg.style.opacity=.5;pg.setAttribute('aria-busy','true')}
   try{var d=await call('GET',p);if(my!==seq)return;D=d;draw(msg);loadTrend(my)}catch(e){var b=q('#mcPage');if(my===seq&&b)b.innerHTML='<div class="note">'+escH(e.message)+'</div>'}
   if(my===seq&&(pg=q('#mcPage'))){pg.style.opacity='';pg.removeAttribute('aria-busy')}}
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('#mcPage [data-why]');if(b)explain([WHYS[+b.dataset.why]])});
 var prev=window.askAfterView;window.askAfterView=function(){if(prev)prev();if(VIEW==='medcost')load()};
 })();
 </script>
