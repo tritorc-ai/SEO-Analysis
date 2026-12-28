@@ -1,12 +1,12 @@
-// "Cost of medium" page: what one outreach, one click and one message cost on Email, WhatsApp, SMS and Meta.
+// "Cost of medium" page: what one outreach, one click and one message cost on Email, WhatsApp and Meta.
 // Meta comes from the stored ads data (paid_rows) and Email from Brevo campaigns (brevo.js, needs BREVO_API_KEY). WhatsApp is filled in the browser from
-// Pabbly's export, SMS is typed. A typed number always wins over an automatic one. Cost: the typed cost, else the saved price (monthly plan + price per delivered message).
+// Pabbly's export. A typed number always wins over an automatic one. Cost: the typed cost, else the saved price (monthly plan + price per delivered message).
 // Routes start with /api/ask so that nginx passes on who is signed in (see ask.js).
 // Collections: medium_costs (one document per month and medium), medium_prices (one per medium and starting month), medium_brevo (see brevo.js).
 import { paidInr } from './reports.js';
 import { createBrevo } from './brevo.js';
 
-export const MANUAL = ['email', 'whatsapp', 'sms'], FIELDS = ['cost', 'outreach', 'messages', 'clicks'];
+export const MANUAL = ['email', 'whatsapp'], FIELDS = ['cost', 'outreach', 'messages', 'clicks'];
 const MAX_MONTHS = 13, MONTH = /^20\d{2}-(0[1-9]|1[0-2])$/;
 const err = (status, m) => Object.assign(new Error(m), { status });
 const lastDay = (m) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 0)).toISOString().slice(0, 10);

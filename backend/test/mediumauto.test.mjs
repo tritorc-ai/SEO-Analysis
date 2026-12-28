@@ -75,7 +75,7 @@ test('page data: typed beats automatic, saved prices give the cost, and an outag
   assert.equal((await call('PUT', '/prices', { month: '2026-12', email: { plan: '2,000' }, whatsapp: { plan: '100', perMessage: '0.5' } })).code, 200);
   let m = (await call('GET', '')).j.months[0]; assert.deepEqual(m.email, { cost: 2000, outreach: 900, messages: 1000, clicks: 50 }); assert.equal(m.whatsapp, null, 'per-message cost needs the number delivered'); assert.equal(m.typed.email.messages, null);
   await call('PUT', '', { month: '2026-12', email: { clicks: '40' }, whatsapp: { messages: '148', outreach: '134' } });
-  const r = (await call('GET', '?from=2026-11&to=2026-12')).j; m = r.months[1]; assert.deepEqual(m.email, { cost: 2000, outreach: 900, messages: 1000, clicks: 40 }); assert.deepEqual(m.whatsapp, { cost: 167, outreach: 134, messages: 148, clicks: null }); assert.equal(r.months[0].email, null); assert.equal(r.prices.whatsapp.perMessage, 0.5); assert.equal(r.prices.sms, null);
+  const r = (await call('GET', '?from=2026-11&to=2026-12')).j; m = r.months[1]; assert.deepEqual(m.email, { cost: 2000, outreach: 900, messages: 1000, clicks: 40 }); assert.deepEqual(m.whatsapp, { cost: 167, outreach: 134, messages: 148, clicks: null }); assert.equal(r.months[0].email, null); assert.equal(r.prices.whatsapp.perMessage, 0.5); assert.equal(r.prices.sms, undefined, 'SMS is not on the page');
   mail = async () => { throw new Error('Brevo did not accept the saved key'); }; const d = await call('GET', ''); assert.equal(d.code, 200); assert.equal(d.j.months[0].email.messages, null); assert.match(d.j.notes[0], /did not accept/);
 });
 

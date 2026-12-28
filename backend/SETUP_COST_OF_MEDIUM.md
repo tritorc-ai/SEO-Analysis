@@ -1,12 +1,11 @@
 # Cost of medium (dashboard page 6a)
 
-What one outreach, one click and one message cost on Email, WhatsApp, SMS and Meta.
+What one outreach, one click and one message cost on Email, WhatsApp and Meta.
 
 | Medium | People reached, messages, clicks | Cost |
 |---|---|---|
 | Email | Brevo campaigns, automatic: emails delivered, emails sent, unique clicks (Brevo includes bots). Campaigns stopped partway count with what had gone out | saved price |
 | WhatsApp | Pabbly Chatflow exports, chosen on the page: delivered, sent (Pabbly reports no clicks) | saved price |
-| SMS | typed | saved price or typed |
 | Meta | the stored ads data | the stored ads data |
 
 * A typed number always replaces an automatic one. Empty the box to go back to the automatic number.
