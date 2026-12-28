@@ -17,27 +17,28 @@ function fakeBrevo(list, detail = {}, fail, others = []) {
   const calls = [], extra = [];
   return { calls, extra, f: async (url, o) => {
     const u = new URL(url), id = /emailCampaigns\/(\d+)/.exec(u.pathname), st = u.searchParams.get('status');
-    if (!id && st !== 'sent') { extra.push(u); assert.equal(st, null, 'Brevo refuses "rejected" as a filter'); assert.equal(u.searchParams.get('startDate'), null, 'with dates it lists sent campaigns only'); const o = +u.searchParams.get('offset'); return { ok: true, status: 200, json: async () => ({ campaigns: others.slice(o, o + 100).map(({ statistics, ...c }) => c) }) }; }
+    if (!id && st !== 'sent') { extra.push(u); assert.equal(st, null, 'Brevo refuses "rejected" as a filter'); assert.equal(u.searchParams.get('startDate'), null, 'with dates it lists sent campaigns only'); const o = +u.searchParams.get('offset'); return { ok: true, status: 200, headers: new Headers(), json: async () => ({ campaigns: others.slice(o, o + 100).map(({ statistics, ...c }) => c) }) }; }
     calls.push(u); assert.equal(o.method, undefined); assert.equal(o.headers['api-key'], 'k');
-    const ans = (status, j, h = {}) => ({ ok: status < 300, status, headers: new Headers(h), json: async () => j }), x = fail && fail(calls.length); if (x) return ans(x, { message: 'no' });
+    const ans = (status, j, h = {}) => ({ ok: status < 300, status, headers: new Headers(h), json: async () => j }), x = fail && fail(calls.length); if (x) return Array.isArray(x) ? ans(x[0], { message: 'no' }, x[1]) : ans(x, { message: 'no' });
     if (id) return ans(200, camp(+id[1], '', detail[id[1]]));
     const from = +u.searchParams.get('offset'); return ans(200, { campaigns: list.slice(from, from + 100), count: list.length });
   } };
 }
-const make = (b, db = memDb(), o = {}) => ({ db, api: createBrevo({ key: 'k', getDb: async () => db, fetchImpl: b.f, now: () => NOW, pause: async () => {}, ...o }) });
+const make = (b, db = memDb(), o = {}) => ({ db, api: createBrevo({ key: 'k', getDb: async () => db, fetchImpl: b.f, now: () => NOW, pause: async () => {}, later: () => {}, ...o }) });
+const keptOnes = (db) => (db.all.medium_brevo || []).filter((d) => d._id !== 'list');
 
 test('Brevo: totals per month in Indian time, all pages, and the date range asked for', async () => {
   assert.equal(istMonth('2026-11-30T18:29:59Z'), '2026-11'); assert.equal(istMonth('2026-11-30T18:30:00Z'), '2026-12'); assert.equal(istMonth(''), '');
   const list = Array.from({ length: 120 }, (_, i) => camp(i + 1, '2026-12-05T10:00:00Z', { sent: 10, delivered: 9, uniqueClicks: 1 })); list.push(camp(999, '2026-11-10T10:00:00Z', { sent: 5, delivered: 4, uniqueClicks: 0 }));
   const b = fakeBrevo(list), { api } = make(b), r = await api.byMonth('2026-11', '2026-12');
   assert.deepEqual(r.months, { '2026-12': { outreach: 1080, messages: 1200, clicks: 120, campaigns: 120 }, '2026-11': { outreach: 4, messages: 5, clicks: 0, campaigns: 1 } }); assert.equal(b.calls.length, 2);
-  const p = b.calls[0].searchParams; assert.equal(p.get('status'), 'sent'); assert.equal(p.get('startDate'), '2026-10-31T18:30:00.000Z'); assert.ok(p.get('endDate') < NOW.toISOString());
-  await api.byMonth('2026-11', '2026-12'); assert.equal(b.calls.length, 2, 'kept for 15 minutes');
+  const p = b.calls[0].searchParams; assert.equal(p.get('status'), 'sent'); assert.equal(p.get('startDate'), '2025-06-30T18:30:00.000Z', 'one list for every month the page can show'); assert.ok(p.get('endDate') < NOW.toISOString());
+  await api.byMonth('2026-11', '2026-12'); await api.byMonth('2026-07', '2026-12'); assert.equal(b.calls.length, 2, 'other months use the same list');
 });
 test('Brevo: campaigns older than the list statistics are read once and kept', async () => {
   const old = camp(7, '2026-03-05T10:00:00Z', { sent: 0 }), b = fakeBrevo([old], { 7: { sent: 100, delivered: 90, uniqueClicks: 8 } }), { api, db } = make(b);
   assert.deepEqual((await api.byMonth('2026-03', '2026-03')).months['2026-03'], { outreach: 90, messages: 100, clicks: 8, campaigns: 1 }); assert.equal(b.calls.length, 2);
-  const c = fakeBrevo([old]), again = make(c, db); assert.equal((await again.api.byMonth('2026-03', '2026-03')).months['2026-03'].messages, 100); assert.equal(c.calls.length, 1);
+  const c = fakeBrevo([old]), again = make(c, db); assert.equal((await again.api.byMonth('2026-03', '2026-03')).months['2026-03'].messages, 100); assert.equal(c.calls.length + c.extra.length, 0, 'a restart asks Brevo nothing');
 });
 test('Brevo: missing numbers are never shown as 0 or as part of a month', async () => {
   let r = await make(fakeBrevo([camp(1, '2026-12-05T10:00:00Z', null)])).api.byMonth('2026-12', '2026-12'); assert.deepEqual(r, { months: {}, blank: 1, unread: 0 });
@@ -48,8 +49,8 @@ test('Brevo: a campaign stopped partway counts what really went out, once, and o
   const detail = { 864: g, 3: { sent: 0 }, 4: { sent: 50, delivered: 0 }, 2: { sent: 20, delivered: 15, uniqueClicks: 2 } }, sent = camp(1, '2026-12-05T10:00:00Z', { sent: 10, delivered: 9, uniqueClicks: 1 });
   const others = [c(1, 'sent', '2026-12-05T10:00:00Z'), c(8, 'draft', '', '2026-12-05T10:00:00Z'), c(2, 'archive', '2026-12-06T10:00:00Z'), c(864, 'rejected', '2026-12-02T15:00:00.000+05:30'), c(3, 'suspended', '2026-12-03T09:30:00Z'), c(4, 'cancelled', '2026-12-03T09:30:00Z'), c(6, 'rejected', '2026-10-02T09:30:00Z')];
   const b = fakeBrevo([sent], detail, null, others), db = memDb();
-  assert.deepEqual(await make(b, db).api.byMonth('2026-12', '2026-12'), { months: { '2026-12': { outreach: 723, messages: 1030, clicks: 320, campaigns: 3 } }, blank: 0, unread: 0 }); assert.equal(b.calls.length, 5, 'October is not read'); assert.equal((db.all.medium_brevo || []).length, 0, 'recent ones can still change, so they are not kept');
-  const old = fakeBrevo([], { 9: g }, null, [c(9, 'rejected', '2026-03-05T10:00:00Z')]), odb = memDb(); assert.equal((await make(old, odb).api.byMonth('2026-03', '2026-03')).months['2026-03'].messages, 1000); assert.equal(odb.all.medium_brevo[0].sent, 1000);
+  assert.deepEqual(await make(b, db).api.byMonth('2026-12', '2026-12'), { months: { '2026-12': { outreach: 723, messages: 1030, clicks: 320, campaigns: 3 } }, blank: 0, unread: 0 }); assert.equal(b.calls.length, 6, 'the list and five stopped ones'); assert.equal(keptOnes(db).length, 0, 'recent ones can still change, so they are not kept');
+  const old = fakeBrevo([], { 9: g }, null, [c(9, 'rejected', '2026-03-05T10:00:00Z')]), odb = memDb(); assert.equal((await make(old, odb).api.byMonth('2026-03', '2026-03')).months['2026-03'].messages, 1000); assert.equal(keptOnes(odb)[0].sent, 1000);
   const many = fakeBrevo([], { 500: g }, null, [...Array.from({ length: 150 }, (_, i) => c(1000 + i, 'draft', '', '2026-12-01T00:00:00Z')), c(500, 'rejected', '2026-12-01T10:00:00Z'), ...Array.from({ length: 250 }, (_, i) => c(i + 1, 'sent', '2024-01-01T00:00:00Z'))]);
   assert.equal((await make(many).api.byMonth('2026-12', '2026-12')).months['2026-12'].outreach, 699); assert.equal(many.extra.length, 2, 'stops once campaigns are over a year older');
 });
@@ -105,4 +106,17 @@ test('Brevo is reached over IPv4 only, and the answer reads like a fetch answer'
     const no = await getV4(url, { headers: {} }, via); assert.equal(no.ok, false); assert.equal(no.status, 401);
   } finally { srv.close(); }
   await assert.rejects(getV4(url, {}, via));
+});
+
+test('Brevo: the hourly limit is respected, shared with other tools, and never empties the page', async () => {
+  let clock = NOW.getTime(); const o = { now: () => new Date(clock) }, head = (left) => ({ 'x-sib-ratelimit-remaining': String(left), 'x-sib-ratelimit-reset': '3000' });
+  const rows = Array.from({ length: 30 }, (_, i) => camp(i + 1, '2026-03-05T10:00:00Z')).concat(camp(99, '2026-12-05T10:00:00Z', { sent: 10, delivered: 9, uniqueClicks: 1 })), all = Object.fromEntries(rows.map((r) => [r.id, { sent: 2, delivered: 1 }]));
+  let left = 60; const base = fakeBrevo(rows, all), counting = { ...base, f: async (u, x) => { const r = await base.f(u, x); left--; return { ...r, headers: new Headers(head(left)), json: r.json, ok: r.ok, status: r.status }; } };
+  const jobs = [], db = memDb(), { api } = make(counting, db, { ...o, later: (fn, wait) => jobs.push({ fn, wait }) });
+  let r = await api.byMonth('2026-03', '2026-12'); assert.ok(left >= 36 && left <= 40, 'stops with about 40 left: ' + left); assert.ok(r.unread > 0); assert.equal(r.months['2026-03'], undefined, 'no part of a month'); assert.equal(r.months['2026-12'].messages, 10);
+  assert.equal(jobs.length, 1); assert.ok(jobs[0].wait > 2900e3, 'goes on after the hour'); const used = left; await api.byMonth('2026-03', '2026-12'); assert.equal(left, used, 'a reload costs nothing'); assert.equal(jobs.length, 1);
+  clock += 3100e3; left = 100; jobs[0].fn(); await new Promise((k) => setTimeout(k, 50)); r = await api.byMonth('2026-03', '2026-12'); assert.equal(r.unread, 0); assert.equal(r.months['2026-03'].messages, 60);
+  // limit reached: no waiting, no more requests, and the last list is shown with its time
+  const no = fakeBrevo([], {}, () => [429, head(0)]); clock += 3600e3; const hit = make(no, db, o).api; r = await hit.byMonth('2026-12', '2026-12'); assert.equal(r.months['2026-12'].messages, 10); assert.ok(r.staleAt < clock); await hit.byMonth('2026-11', '2026-12'); assert.equal(no.calls.length, 1);
+  await assert.rejects(make(fakeBrevo([], {}, () => [429, head(0)]), memDb(), o).api.byMonth('2026-12', '2026-12'), (e) => e.busyFor === 50);
 });

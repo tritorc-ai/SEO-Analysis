@@ -2217,7 +2217,10 @@ async function readWa(files,month){
   q('#mcWaOut').innerHTML='<div class="scroll"><table style="margin-top:8px"><tbody>'+html+'</tbody></table></div><div class="msg '+(ok?'ok':'err')+'">'+(ok?'Filled in above: '+num(sum.sent)+' messages sent and '+num(sum.delivered)+' people reached. Compare the counts with View Stats, then click Save.':'Nothing was filled in. Fix or leave out the file marked above, then choose the files again.')+'</div>'}
 var seq=0;
 async function load(msg){var my=++seq,to=MON,p='';if(to)p='?from='+shift(to,1-PER)+'&to='+to;else if(PER!=='1'){to=D.thisMonth;p='?from='+shift(to,1-PER)+'&to='+to}
-  try{var d=await call('GET',p);if(my!==seq)return;D=d;draw(msg);loadTrend(my)}catch(e){var b=q('#mcPage');if(my===seq&&b)b.innerHTML='<div class="note">'+escH(e.message)+'</div>'}}
+  /* until the new month is on screen the forms still belong to the old one, so nothing can be saved */
+  document.querySelectorAll('#mcForm button,#mcPrice button,#mcWa').forEach(function(x){x.disabled=true});var pg=q('#mcPage');if(pg){pg.style.opacity=.5;pg.setAttribute('aria-busy','true')}
+  try{var d=await call('GET',p);if(my!==seq)return;D=d;draw(msg);loadTrend(my)}catch(e){var b=q('#mcPage');if(my===seq&&b)b.innerHTML='<div class="note">'+escH(e.message)+'</div>'}
+  if(my===seq&&(pg=q('#mcPage'))){pg.style.opacity='';pg.removeAttribute('aria-busy')}}
 var prev=window.askAfterView;window.askAfterView=function(){if(prev)prev();if(VIEW==='medcost')load()};
 })();
 </script>

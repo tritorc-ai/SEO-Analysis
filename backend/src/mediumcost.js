@@ -55,9 +55,10 @@ export function createMediumCost({ getDb, identity, siteId = 'tritorc', now = ()
       if (!brevo.ready) return;
       try {
         const r = await brevo.byMonth(from, to); mail = r.months;
-        if (r.unread) notes.push('Brevo: older campaigns are still being read. Reload this page in a minute for the missing months.');
+        if (r.unread) notes.push('Email: ' + r.unread + ' older campaigns are still being read. Brevo allows about 100 requests an hour, so months that are missing fill in by themselves over the next hours.');
+        if (r.staleAt) notes.push('Email numbers are from ' + new Date(r.staleAt).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '. Brevo cannot be read just now; they update by themselves later.');
         if (r.blank) notes.push('Brevo: ' + r.blank + (r.blank === 1 ? ' campaign has' : ' campaigns have') + ' no numbers and ' + (r.blank === 1 ? 'is' : 'are') + ' left out of Email.');
-      } catch (e) { console.error(new Date().toISOString(), 'cost of medium, Brevo:', e.message); notes.push('The Email numbers could not be read from Brevo just now' + (/did not accept/.test(e.message) ? ': it did not accept the saved key.' : '.')); }
+      } catch (e) { console.error(new Date().toISOString(), 'cost of medium, Brevo:', e.message); notes.push(e.busyFor ? 'Brevo\u2019s hourly request limit is reached, so the Email numbers are missing for now. Reload this page in about ' + e.busyFor + (e.busyFor === 1 ? ' minute.' : ' minutes.') : 'The Email numbers could not be read from Brevo just now' + (/did not accept/.test(e.message) ? ': it did not accept the saved key.' : '.')); }
     };
     const readMeta = async () => { try { const p = await paid(db, from + '-01', lastDay(to)), fx = p.fxMissing || []; meta = metaByMonth(p.rows, fx); if (fx.length) notes.push('Meta cost is left out: there is no exchange rate for ' + fx.join(', ') + '.'); }
     catch (e) { console.error(new Date().toISOString(), 'cost of medium:', e.message); notes.push('The Meta figures could not be read just now.'); } };
