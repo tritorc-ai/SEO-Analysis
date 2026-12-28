@@ -34,6 +34,6 @@ test('page data: who may see and change it, and what is saved', async (t) => {
   r = await call('GET', '?from=2026-10&to=2026-12'); assert.deepEqual(r.j.months.map((m) => !!m.email), [false, false, true]); assert.deepEqual([r.j.months[2].email.cost, r.j.months[2].email.messages, r.j.months[2].email.clicks], [1000, 4000, null]);
   assert.equal((await call('GET', '?from=2020-01&to=2026-12')).code, 400); assert.equal(r.j.metaDays, undefined);
   r = await call('GET', '?from=2026-10&to=2026-12&days=1'); assert.equal(r.j.today, '2026-12-24'); assert.deepEqual(Object.keys(r.j.metaDays), ['2026-12-03']); assert.equal(r.j.metaDays['2026-12-03'].cost, 100); assert.equal(r.j.metaRead, true);
-  assert.equal((await call('GET', '?from=2026-09&to=2026-12&days=1')).code, 400);
+  assert.equal((await call('GET', '?from=2026-08&to=2026-12&days=1')).code, 400);
   paid = async () => { throw new Error('down'); }; r = await call('GET', ''); assert.equal(r.code, 200); assert.equal(r.j.months[0].meta, null); assert.match(r.j.notes[0], /Meta/); assert.equal(r.j.metaRead, false);
 });

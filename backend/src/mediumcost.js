@@ -70,7 +70,7 @@ export function createMediumCost({ getDb, identity, siteId = 'tritorc', now = ()
         const v = Object.fromEntries(FIELDS.map((k) => [k, typed[k] ?? a[k] ?? null])), auto = { outreach: a.outreach ?? null, messages: a.messages ?? null, clicks: a.clicks ?? null, cost: priceCost(priceFor(prices, m, month), v.outreach) };
         v.cost = typed.cost ?? auto.cost; o.typed[m] = typed; o.auto[m] = auto; o[m] = FIELDS.some((k) => v[k] != null) ? v : null;
       } return o; });
-    return { canEdit, thisMonth: thisMonth(now()), months, metaRead, ...(daily ? { today: today(now()), metaDays } : {}), notes, brevo: !!brevo.ready, prices: Object.fromEntries(MANUAL.map((m) => { const p = priceFor(prices, m, to); return [m, p ? { from: p.from, plan: p.plan, perMessage: p.perMessage } : null]; })) };
+    return { canEdit, thisMonth: thisMonth(now()), months, metaRead, today: today(now()), ...(daily ? { metaDays } : {}), notes, brevo: !!brevo.ready, prices: Object.fromEntries(MANUAL.map((m) => { const p = priceFor(prices, m, to); return [m, p ? { from: p.from, plan: p.plan, perMessage: p.perMessage } : null]; })) };
   }
   async function handle(req, res, u) {
     const path = u.pathname.replace(/\/+$/, ''), pricing = path === '/api/ask-cost/prices'; if (path !== '/api/ask-cost' && !pricing) return false;
@@ -80,7 +80,7 @@ export function createMediumCost({ getDb, identity, siteId = 'tritorc', now = ()
       if (req.method === 'GET' && !pricing) {
         const to = u.searchParams.get('to') || cur, from = u.searchParams.get('from') || to;
         if (!MONTH.test(from) || !MONTH.test(to) || from > to || monthsBetween(from, to).length > MAX_MONTHS) throw err(400, 'Choose at most ' + MAX_MONTHS + ' months.');
-        const daily = u.searchParams.get('days') === '1'; if (daily && monthsBetween(from, to).length > 3) throw err(400, 'Choose at most 3 months to see single days.');
+        const daily = u.searchParams.get('days') === '1'; if (daily && monthsBetween(from, to).length > 4) throw err(400, 'Choose at most 4 months to see single days.');
         return reply(res, 200, await read(from, to, canEdit, daily));
       }
       if (req.method !== 'PUT') throw err(405, 'Not allowed');
