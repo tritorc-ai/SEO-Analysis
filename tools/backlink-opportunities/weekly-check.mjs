@@ -44,6 +44,13 @@ const j = em ? i + em.index : -1;
 if (i < 0 || j < 0) throw new Error("BL_OPPS block not found in " + FILE);
 const O = JSON.parse(html.slice(i + START.length, j));
 
+// Scheduled runs have several start times because GitHub delays or drops some; only the first one each week does the work.
+const minAge = Number((process.argv.find((a) => a.startsWith("--min-age-days=")) || "").split("=")[1] || 0);
+if (minAge && O.checked && (Date.parse(TODAY) - Date.parse(O.checked)) / 864e5 < minAge) {
+  console.log("Already checked on " + O.checked + ", nothing to do.");
+  process.exit(0);
+}
+
 // ---------- helpers ----------
 function registrable(host) {
   const p = host.toLowerCase().replace(/^www\./, "").split(".");

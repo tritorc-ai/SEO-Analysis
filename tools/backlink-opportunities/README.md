@@ -13,7 +13,8 @@ embedded in `dashboard/TRITORC_Website_SEO_Dashboard.html` as `BL_OPPS`.
 
 ## Automatic weekly check
 
-- Runs by itself every Monday. To run it now: GitHub > Actions > *Backlink opportunities weekly check* > Run workflow.
+- Runs by itself every Monday (several start times, because GitHub often delays or skips scheduled jobs; only the first
+  one does the work). To run it now: GitHub > Actions > *Backlink opportunities weekly check* > Run workflow.
 - It checks out the branch named in the repository variable **`DASHBOARD_BRANCH`** (Settings > Secrets and variables >
   Actions > Variables). Set it to the branch the server runs (`git -C /opt/tritorc rev-parse --abbrev-ref HEAD`).
   Without it the default branch is used.
