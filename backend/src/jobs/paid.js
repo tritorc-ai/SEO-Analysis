@@ -2,7 +2,7 @@
 // and serves it to the dashboard's Paid advertising page in the feed format that page expects (see paidFeed + /api/paid/feed).
 // A platform is skipped unless all of its settings are present in .env. Credentials are never logged.
 import { cfg, ymd, addDays, dayDate, log } from '../config.js';
-import { gget } from './google.js';
+import { gget, gpost } from './google.js';
 
 const num = (v) => { const x = +v; return Number.isFinite(x) ? x : 0; };
 async function j(f, url, opt) {
@@ -79,6 +79,64 @@ export async function fetchGoogleSheet(c, get = gget) {
   return out;
 }
 
+/* ---------- Google Ads via Google Analytics: the Ads accounts are linked to the GA4 property, so GA4 knows cost, clicks and impressions.
+   Used for the days the Sheet does not cover (its script can stop when Google wants it authorised again). GA4 has no Google Ads conversions. ---------- */
+const digits = (s) => String(s || '').replace(/\D/g, '');
+const lower = (s) => String(s || '').trim().toLowerCase();
+export async function fetchGoogleGa4(property, from, to, existing = [], post = gpost) {
+  // what is already stored decides the account label, its currency and the row key, so nothing is stored twice
+  const acc = {}, byCid = {}, byName = {};
+  for (const e of existing) {                                                       // oldest first: the latest label wins
+    const day = typeof e.date === 'string' ? e.date : ymd(e.date), id = digits(String(e.account || '').split(' · ').pop());
+    if (id.length === 10) acc[id] = { label: e.account, currency: e.currency || acc[id]?.currency || null };
+    byCid[day + '|' + e.cid] = e;
+    if (String(e.cid).startsWith('name:')) byName[day + '|' + lower(e.campaign)] = e;
+  }
+  const url = `https://analyticsdata.googleapis.com/v1beta/properties/${property}:runReport`;
+  const ask = (currencyCode) => post(url, {
+    dateRanges: [{ startDate: from, endDate: to }], limit: 100000, ...(currencyCode ? { currencyCode } : {}),
+    dimensions: ['date', 'sessionGoogleAdsCustomerId', 'sessionGoogleAdsAccountName', 'sessionGoogleAdsCampaignId', 'sessionGoogleAdsCampaignName', 'sessionGoogleAdsCampaignType'].map((name) => ({ name })),
+    metrics: ['advertiserAdCost', 'advertiserAdClicks', 'advertiserAdImpressions'].map((name) => ({ name }))
+  });
+  const first = await ask(null), base = first.metadata?.currencyCode || null, reports = { [base]: first };
+  // GA4 converts everything to one currency: ask again in each other currency an account is billed in, and take only its own rows from it
+  for (const cur of new Set(Object.values(acc).map((a) => a.currency))) if (cur && cur !== base) reports[cur] = await ask(cur);
+  const out = new Map();
+  for (const [cur, d] of Object.entries(reports)) for (const r of d.rows || []) {
+    const [day, cust, name, cid, campaign, type] = r.dimensionValues.map((x) => x.value), id = digits(cust);
+    const [spend, clicks, impressions] = r.metricValues.map((x) => num(x.value));
+    if (id.length !== 10 || !/^\d+$/.test(cid) || !/^\d{8}$/.test(day) || !(spend || clicks || impressions)) continue;
+    const known = acc[id], want = known?.currency || base;
+    if (String(want) !== cur) continue;
+    const date = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`, old = byCid[date + '|' + cid] || byName[date + '|' + lower(campaign)];
+    const o = row('google', { cid: old?.cid ?? cid, date, account: old?.account || known?.label || `${name && name !== '(not set)' ? name : 'Google Ads'} · ${id.slice(0, 3)}-${id.slice(3, 6)}-${id.slice(6)}`,
+      campaign, type: !type || type === '(not set)' ? null : type.toUpperCase().replace(/[^A-Z0-9]+/g, '_'), currency: want, impressions, clicks, spend });
+    delete o.conversions;                                                           // unknown here: keep the stored number
+    if (!o.type) delete o.type;
+    const k = o.date + '|' + o.account + '|' + o.cid, had = out.get(k);
+    if (had) { had.impressions += o.impressions; had.clicks += o.clicks; had.spend += o.spend; } else out.set(k, o);
+  }
+  return [...out.values()].map((o) => ({ ...o, spend: Math.round(o.spend * 100) / 100, source: 'ga4' }));
+}
+// The Sheet first; Google Analytics for the days after the Sheet's last one
+export async function fetchGoogleSheetThenGa4(P, property, from, to, existing, get = gget, post = gpost) {
+  let rows = [], sheetError = null;
+  try { rows = await fetchGoogleSheet(P.google, get); } catch (e) { sheetError = e; }
+  const last = rows.reduce((m, r) => (r.date > m ? r.date : m), ''), next = last ? ymd(addDays(dayDate(last), 1)) : from, start = next > from ? next : from;
+  // the script runs in the morning, so a healthy Sheet ends today or yesterday
+  if (last >= ymd(addDays(dayDate(to), -1))) return rows;
+  if (!property) { if (sheetError) throw sheetError; return rows; }
+  try {
+    const extra = await fetchGoogleGa4(property, start, to, await existing(start), post);
+    log(`paid: google sheet ${sheetError ? 'failed (' + sheetError.message + ')' : 'ends ' + (last || 'empty')}; ${extra.length} rows from Google Analytics for ${start} to ${to}`);
+    return [...rows, ...extra];
+  } catch (e) {
+    if (sheetError) throw new Error(`sheet: ${sheetError.message}; analytics: ${e.message}`);
+    log(`paid: google analytics fallback failed: ${e.message}`);
+    return rows;
+  }
+}
+
 /* ---------- LinkedIn (Marketing API adAnalytics, pivot CAMPAIGN, daily). Needs an approved app and an access token. ---------- */
 export async function fetchLinkedin(c, from, to, f = fetch) {
   const H = { Authorization: 'Bearer ' + c.token, 'LinkedIn-Version': c.ver, 'X-Restli-Protocol-Version': '2.0.0' }, out = [];
@@ -103,12 +161,13 @@ export async function fetchLinkedin(c, from, to, f = fetch) {
 }
 
 /* ---------- the ingest job ---------- */
-export async function runPaid(db, f = fetch, get = gget) {
+export async function runPaid(db, f = fetch, get = gget, post = gpost) {
   const P = cfg.paid, to = ymd(new Date()), from = ymd(addDays(new Date(), -P.days));
+  const storedGoogle = () => db.collection('paid_rows').find({ siteId: cfg.siteId, platform: 'google' }).sort({ date: 1 }).toArray();
   const plan = [
     ['meta', P.meta.token && P.meta.accounts.length, () => fetchMeta(P.meta, from, to, f)],
     // Google Ads: the Sheet route (no API approval) wins when GOOGLE_ADS_SHEET_ID is set; otherwise the Google Ads API when all its settings exist
-    P.google.sheetId ? ['google', true, () => fetchGoogleSheet(P.google, get)]
+    P.google.sheetId ? ['google', true, () => fetchGoogleSheetThenGa4(P, cfg.ga4Property, from, to, storedGoogle, get, post)]
       : ['google', P.google.devToken && P.google.clientId && P.google.clientSecret && P.google.refresh && P.google.customers.length, () => fetchGoogle(P.google, from, to, f)],
     ['linkedin', P.linkedin.token && P.linkedin.accounts.length, () => fetchLinkedin(P.linkedin, from, to, f)]
   ].filter((p) => p[1]);
