@@ -15,6 +15,7 @@ import { createAsk } from './ask.js';
 import { createEmailReport } from './emailreport.js';
 import { createMediumCost } from './mediumcost.js';
 import { createClarityDaily } from './claritydaily.js';
+import { createPaidForms } from './paidforms.js';
 
 let cache = null, cacheAt = 0, building = null, ckIndexed = false;
 async function state() {
@@ -40,6 +41,7 @@ const ask = createAsk({
 const emailReport = createEmailReport({ getDb, getState: state, runTool: ask.runTool, identity: ask.identity, siteId: cfg.siteId });
 const mediumCost = createMediumCost({ getDb, identity: ask.identity, siteId: cfg.siteId });
 const clarityDaily = createClarityDaily({ getDb });
+const paidForms = createPaidForms({ getDb, siteId: cfg.siteId });
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
@@ -102,6 +104,11 @@ const server = http.createServer(async (req, res) => {
       if (cfg.paid.feedToken && req.headers.authorization !== 'Bearer ' + cfg.paid.feedToken) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'unauthorized' })); }
       const platform = url.searchParams.get('platform'), feed = await paidFeed(await getDb(), /^(google|linkedin|meta)$/.test(platform || '') ? platform : null, +url.searchParams.get('days') || 90);
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(feed));
+    }
+    // Forms sent from the ad landing pages, counts only (paidforms.js)
+    if (req.method === 'GET' && url.pathname === '/api/paid/forms') {
+      if (cfg.paid.feedToken && req.headers.authorization !== 'Bearer ' + cfg.paid.feedToken) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'unauthorized' })); }
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(await paidForms.get()));
     }
     // Website code behind an SEO issue / checklist parameter: /api/code?url=/about-us&type=Missing%20H1  (read-only, from the GitHub repo in GITHUB_REPO)
     // Core Web Vitals issues per page: GET /api/cwv/audits (summary of every page) or ?path=/x (that page's issues, mobile + desktop);
