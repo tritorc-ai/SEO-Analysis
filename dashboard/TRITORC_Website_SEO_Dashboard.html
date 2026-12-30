@@ -885,9 +885,9 @@ VIEWS.clarity=function(){const C=S.live.clarity,h=head('Dashboard 11','Microsoft
  <label class="sub">Page contains<br><input value="${cesc(CLQ.q)}" placeholder="/products" onchange="CLQ.q=this.value.trim();CLQ.pg=0;go()"></label></div>
  <div class="card scroll"><table><tr><th>Page</th><th class="n">Sessions</th><th class="n">Rage clicks</th><th class="n">Dead clicks</th><th class="n">Quick-backs</th><th class="n">Excess. scroll</th><th class="n">Script errors</th><th class="n">Scroll depth</th><th class="n">Active time</th></tr>${rows.map(p=>`<tr><td class="w">${cesc(p.path)}</td><td class="n">${num(p.sessions)}</td><td class="n">${clPct(p.rageClicks.sessionsPct,1,3)}</td><td class="n">${clPct(p.deadClicks.sessionsPct,15,25)}</td><td class="n">${clPct(p.quickbacks.sessionsPct,20,35)}</td><td class="n">${clPct(p.excessiveScroll.sessionsPct,2,6)}</td><td class="n">${clPct(p.scriptErrors.sessionsPct,2,6)}</td><td class="n">${p.scrollDepth==null?'N/A':p.scrollDepth.toFixed(1)+'%'}</td><td class="n">${clDur(p.activeTime)}</td></tr>`).join('')||'<tr><td colspan="9" class="sub">No pages match these filters</td></tr>'}</table></div>
  <div class="sub" style="margin-top:8px">${all.length>CLQ.size?`<div class="bar" style="margin:0 0 8px"><button class="b" ${pg?'':'disabled'} onclick="CLQ.pg=${pg-1};go()">&larr; Previous</button><span class="sub">Pages ${num(pg*CLQ.size+1)}&ndash;${num(pg*CLQ.size+rows.length)} of ${num(all.length)} &middot; page ${pg+1} of ${pgs}</span><button class="b" ${pg<pgs-1?'':'disabled'} onclick="CLQ.pg=${pg+1};go()">Next &rarr;</button></div>`:num(all.length)+' pages. '}Percentages are the share of that page&rsquo;s sessions with the behaviour. Pages with few sessions swing wildly, hence the minimum-sessions filter. Open a page&rsquo;s recordings and heatmap in Clarity to see why.</div>`};
-const NAV=[['exec','01','Executive overview'],['cwv','02','Core Web Vitals'],['seo','03','On-page & technical SEO'],['aeo','3a','AEO & GEO'],['search','04','Organic search'],['seochk','05','SEO checklist'],['auto','5a','Automation'],['fixes','5b','Fix reviews'],['medium','06','Medium-wise & ROI reports'],['medcost','6a','Cost of medium'],['traffic','07','Traffic & conversions'],['links','08','Backlinks'],['opps','8a','Backlink opportunities'],['pages','09','Page explorer'],['paid','10','Paid advertising'],['clarity','11','Microsoft Clarity'],['email','11a','Email reports'],['connect','12','Connections']];
+const NAV=[['exec','01','Executive overview'],['cwv','02','Core Web Vitals'],['seo','03','On-page & technical SEO'],['aeo','3a','AEO & GEO'],['content','3b','Content checker'],['search','04','Organic search'],['seochk','05','SEO checklist'],['auto','5a','Automation'],['fixes','5b','Fix reviews'],['medium','06','Medium-wise & ROI reports'],['medcost','6a','Cost of medium'],['traffic','07','Traffic & conversions'],['links','08','Backlinks'],['opps','8a','Backlink opportunities'],['pages','09','Page explorer'],['paid','10','Paid advertising'],['clarity','11','Microsoft Clarity'],['email','11a','Email reports'],['connect','12','Connections']];
 const lastSyncTxt=()=>{const v=Object.values(S.dbSync||{}).map(x=>+new Date(x)).filter(Boolean);if(!v.length)return'';const d=new Date(Math.max(...v));return d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})+(d.toDateString()==new Date().toDateString()?'':', '+d.toLocaleDateString('en-IN',{day:'numeric',month:'short'}))};
-function go(v){if(v){VIEW=v;SEL=null}document.body.dataset.view=VIEW;$('#nav').innerHTML=NAV.map(n=>`<button class="nav ${n[0]==VIEW?'on':''}" onclick="go('${n[0]}')"><i>${n[1]}</i>${n[2]}</button>`).join('');if(!window.FIL0)window.FIL0=$('#filters').innerHTML;$('#filters').innerHTML=VIEW=='paid'?pDateCtl():window.FIL0;if(VIEW!='paid'){const s=$('#filters select');if(s)s.value=F.days}$('#filters').style.display=['connect','email','medcost','links','pages','cwv','seochk','medium','fixes','auto','clarity'].includes(VIEW)?'none':'inline';
+function go(v){if(v){VIEW=v;SEL=null}document.body.dataset.view=VIEW;$('#nav').innerHTML=NAV.map(n=>`<button class="nav ${n[0]==VIEW?'on':''}" onclick="go('${n[0]}')"><i>${n[1]}</i>${n[2]}</button>`).join('');if(!window.FIL0)window.FIL0=$('#filters').innerHTML;$('#filters').innerHTML=VIEW=='paid'?pDateCtl():window.FIL0;if(VIEW!='paid'){const s=$('#filters select');if(s)s.value=F.days}$('#filters').style.display=['content','connect','email','medcost','links','pages','cwv','seochk','medium','fixes','auto','clarity'].includes(VIEW)?'none':'inline';
  $('#crumb').textContent='TRITORC / Website / '+NAV.find(n=>n[0]==VIEW)[2]+(S.demo?'':(S.fromDb?(S.snap?' · live data · snapshot taken '+String(S.snap).slice(0,10):' · live data · MongoDB'):' · live data · local cache (backend offline)'))+' · data through '+thru()+(!S.demo&&S.fromDb&&lastSyncTxt()?' · updated '+lastSyncTxt():'');$('#view').innerHTML=VIEWS[VIEW]();if(window.askAfterView)askAfterView()}
 const escH=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),safeGh=u=>/^https:\/\/github\.com\//.test(u||'')?u:'#';
 // ---- Issue log -> website code (read from GitHub through the backend's /api/code; the GitHub token never reaches the browser) ----
@@ -1073,7 +1073,7 @@ async function cmStepsLoad(st,cacheOnly){if(!st)return;const s=st.steps=st.steps
   if(!r.ok)throw new Error(j.error||'HTTP '+r.status);if(j.steps)s.data=j}
  catch(e){if(!cacheOnly)s.err=e.message==='Failed to fetch'?'Could not reach the backend.':e.message}
  s.busy=false;if(CM===st)cmDraw()}
-function cmFoot(){if(CM.ck)return cmFootCk();if(CM.i&&CM.i.speed)return '<span class="sub grow">Speed issues clear themselves: after the fix is live, press <b>Test now</b> on the page and the issue disappears if it passes.</span><button class="b" onclick="closeCode();cwvOv(\''+escH(CM.i.url)+'\')">Back to the page&rsquo;s issues</button>'+(CM.d?' <a class="b" target="_blank" rel="noopener noreferrer" href="'+escH(safeGh(CM.d.repoUrl))+'">'+escH(CM.d.repo)+' &#8599;</a>':'');const i=issues().find(x=>x.id==CM.id)||CM.i,done=i.status=='Resolved';
+function cmFoot(){if(CM.ck)return cmFootCk();if(CM.i&&CM.i.content)return '<span class="sub grow">The page text may come from the website’s CMS; if it is not in these files, edit it there.</span>'+(CM.d?'<a class="b" target="_blank" rel="noopener noreferrer" href="'+escH(safeGh(CM.d.repoUrl))+'">'+escH(CM.d.repo)+' &#8599;</a>':'')+'<button class="b" onclick="closeCode()">Close</button>';if(CM.i&&CM.i.speed)return '<span class="sub grow">Speed issues clear themselves: after the fix is live, press <b>Test now</b> on the page and the issue disappears if it passes.</span><button class="b" onclick="closeCode();cwvOv(\''+escH(CM.i.url)+'\')">Back to the page&rsquo;s issues</button>'+(CM.d?' <a class="b" target="_blank" rel="noopener noreferrer" href="'+escH(safeGh(CM.d.repoUrl))+'">'+escH(CM.d.repo)+' &#8599;</a>':'');const i=issues().find(x=>x.id==CM.id)||CM.i,done=i.status=='Resolved';
  return '<label class="cmchk"><input type="checkbox" '+(done?'checked':'')+' onchange="cmTick(this.checked)"><span><b>I checked the code: this issue is fixed</b> <span class="sub">(marks '+escH(i.id)+' as Resolved)</span></span></label><span class="sub">Status: <b>'+escH(i.status)+'</b>'+(CM.d?' &middot; <a target="_blank" rel="noopener noreferrer" style="color:var(--accent)" href="'+escH(safeGh(CM.d.repoUrl))+'">'+escH(CM.d.repo)+' &#8599;</a>':'')+'</span>'}
 function cmTick(v){if(CM.ck)return cmTickCk(v);const cur=(issues().find(x=>x.id==CM.id)||CM.i).status;if(v){CM.prev=cur=='Resolved'?CM.prev:cur;ie(CM.id,'status','Resolved')}else ie(CM.id,'status',CM.prev||'Open');const e=document.getElementById('cmf');if(e)e.innerHTML=cmFoot()}
 function cmDraw(){let m=document.getElementById('cm');if(!CM){if(m)m.remove();document.body.style.overflow='';return}
@@ -1130,7 +1130,7 @@ function exportPages(){const rows=[...$$('#view table tr')].map(r=>[...r.childre
 function reportParts(only){
  const b=document.body,keepV=VIEW,keepTheme=b.dataset.theme,keepCsel=P().csel,curs=[...new Set((P().rows||[]).map(r=>r.cur).filter(Boolean))].sort(),out=[];
  b.dataset.theme='light';
- NAV.filter(n=>!['connect','email','medcost'].includes(n[0])&&(!only||n[0]==only)).flatMap(n=>n[0]=='paid'&&curs.length>1?curs.map(c=>[...n,c]):[n]).forEach(n=>{
+ NAV.filter(n=>!['content','connect','email','medcost'].includes(n[0])&&(!only||n[0]==only)).flatMap(n=>n[0]=='paid'&&curs.length>1?curs.map(c=>[...n,c]):[n]).forEach(n=>{
   try{if(n[3])P().csel=n[3];go(n[0]);const tp=document.createElement('template');tp.innerHTML=$('#view').innerHTML;
    const h1=tp.content.querySelector('h1');if(h1){const p=h1.previousElementSibling;if(p&&p.classList.contains('sub'))p.remove();h1.remove()}
    tp.content.querySelectorAll('label').forEach(l=>{if(l.querySelector('input,select,textarea'))l.remove()});out.push({n,tpl:tp})}
@@ -1142,7 +1142,7 @@ const rptTitle=n=>n[2]+(n[3]?' · '+n[3]+' accounts':'');
 // Opens the print dialog ("Save as PDF"). Open the dashboard with #report on the address to build the report without the dialog (automated checks).
 function exportPdf(noDialog){
  const b=document.body,keepTheme=b.dataset.theme,old=$('#rpt');if(old)old.remove();b.classList.remove('printing');
- const only=!['connect','email','medcost'].includes(VIEW)&&!(location.hash=='#report')?VIEW:null,pageName=only?NAV.find(n=>n[0]==only)[2]:null,parts=reportParts(only),rep=document.createElement('div'),brand=$('#brand img'),when=new Date().toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}),
+ const only=!['content','connect','email','medcost'].includes(VIEW)&&!(location.hash=='#report')?VIEW:null,pageName=only?NAV.find(n=>n[0]==only)[2]:null,parts=reportParts(only),rep=document.createElement('div'),brand=$('#brand img'),when=new Date().toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}),
   src=S.demo?'demo data':S.fromDb?(S.snap?'snapshot taken '+String(S.snap).slice(0,10):'live data (MongoDB)'):'local cache';
  rep.id='rpt';
  let html=`<div class="rp-cover">${brand?`<img src="${brand.src}" alt="TRITORC" style="height:34px">`:''}<h1>${pageName?pageName+' · ':''}Website performance &amp; SEO report</h1><div class="sub">Generated ${when} · Data through ${thru()} · ${src} · Overview window: last ${F.days} days · Paid page uses its own date range</div></div>`;
@@ -2384,6 +2384,263 @@ async function load(msg){var my=++seq,to=MON,p='';if(to)p='?from='+shift(to,1-PE
   if(my===seq&&(pg=q('#mcPage'))){pg.style.opacity='';pg.removeAttribute('aria-busy')}}
 document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('#mcPage [data-why]');if(b)explain([WHYS[+b.dataset.why]])});
 var prev=window.askAfterView;window.askAfterView=function(){if(prev)prev();if(VIEW==='medcost')load()};
+})();
+</script>
+<style>
+/* ===== Content checker ===== */
+.ccg>.card{cursor:pointer;min-height:104px}.grid.ccg{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.grid.ccg>.card.on{border-color:var(--a);box-shadow:0 0 0 2px var(--a)}
+.ccbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}.ccbar input[type=search]{min-width:220px}.ccbar .grow{flex:1}
+.ccp{display:inline-block;font-size:11.5px;font-weight:600;padding:3px 10px;border-radius:999px;margin:2px 4px 2px 0;white-space:nowrap;background:color-mix(in srgb,var(--c) 14%,transparent);color:color-mix(in srgb,var(--c) 72%,var(--text))}
+.ccu{font-weight:600;overflow-wrap:anywhere}.ccu a{color:inherit;text-decoration:none}.ccu a:hover{color:var(--accent)}
+.ccw.cmb{width:min(860px,100%)}.ccw.cmb.wide{width:min(1180px,100%);height:92vh}
+.ccmain{flex:1;min-height:0;display:flex}.ccleft{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.ccchat{width:330px;flex:none;border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0;background:var(--surface-2)}
+.cclog{flex:1;min-height:0;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.5}
+.ccmsg{max-width:90%;padding:8px 12px;border-radius:14px;background:var(--surface);border:1px solid var(--border);align-self:flex-start;overflow-wrap:anywhere;white-space:pre-wrap}
+.ccmsg.me{align-self:flex-end;background:var(--accent);border-color:var(--accent);color:#fff}
+.ccmsg button{display:block;margin-top:6px;border:0;background:none;padding:0;color:var(--accent);font:inherit;font-weight:700;cursor:pointer}
+.ccchips{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 8px}.ccchips button{font:inherit;font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer}
+.ccchips button:hover{border-color:var(--accent);color:var(--accent)}.ccchips button:disabled{opacity:.5;cursor:default}
+.ccsend{display:flex;gap:8px;align-items:flex-end;padding:0 14px 14px}.ccsend textarea{flex:1;min-width:0;resize:none;min-height:0;border:1px solid var(--border);border-radius:14px;padding:9px 12px;font-size:13px;background:var(--surface);color:var(--text)}
+.ccopts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#ccov{z-index:990}#ccpv{z-index:995}.ccframe{flex:1;min-height:0;display:flex;justify-content:center;background:var(--surface-2)}.ccframe iframe{border:0;width:100%;height:100%;background:#fff}.ccframe.phone iframe{width:390px;max-width:100%}
+.cck .ccln{border:0;background:none;padding:0;margin-top:2px;color:var(--accent);font:inherit;font-size:11.5px;font-weight:700;cursor:pointer}
+.ccw.cmb{position:relative}.ccpop{position:absolute;z-index:2;top:62px;right:18px;width:min(380px,calc(100% - 36px));max-height:70%;overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:0 18px 40px rgba(0,0,0,.22);padding:14px 16px}
+.ccpop h4{margin:0 0 6px;font-size:14px}.cck{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--border);font-size:13px;line-height:1.45}
+.cck i{flex:none;width:18px;height:18px;border-radius:6px;border:2px solid var(--border);display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:800;color:#fff}
+.cck>div{flex:1}.cck .b{align-self:center;padding:4px 12px;font-size:12px}.cck.ok i{background:#059669;border-color:#059669}.cck span{display:block;font-size:11.5px;color:var(--muted)}
+.cchd{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:14px 18px;border-bottom:1px solid var(--border)}
+.cchd .nm{flex:1;min-width:200px}.cchd .nm a{font-size:18px;font-weight:800;letter-spacing:-.02em;color:var(--text);text-decoration:none}.cchd .nm a:hover{color:var(--accent);text-decoration:underline}
+.ccbody{flex:1;min-height:0;overflow:auto;padding:14px 18px;display:flex;flex-direction:column;gap:12px}
+.ccm{display:grid;grid-template-columns:112px minmax(0,1fr) auto;gap:2px 10px;align-items:baseline;font-size:13px}
+.ccm label{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.ccm input{width:100%;box-sizing:border-box;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;padding:4px 0;font-size:13px;font-weight:500}
+.ccm textarea{width:100%;box-sizing:border-box;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;color:var(--text);padding:4px 0;min-height:0;font-size:13px;font-weight:500;line-height:1.45;resize:none;field-sizing:content}
+.ccm input:focus,.ccm textarea:focus{outline:0;border-bottom-color:var(--accent)}
+.ccm .ccv{padding:4px 0;overflow-wrap:anywhere;border-bottom:1px solid transparent}
+.ccn{font-size:11.5px;color:var(--muted)}.ccn.off{color:var(--warn);font-weight:700}
+.ccdoc{flex:1;min-height:320px;width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:14px;padding:14px 16px;font-size:13.5px;line-height:1.65;background:var(--surface);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
+textarea.ccdoc{resize:vertical;font-weight:400}div.ccmd{white-space:normal;background:var(--surface);flex:none}
+.ccmd>*:first-child{margin-top:0}.ccmd>*:last-child{margin-bottom:0}.ccmd h1{font-size:22px;margin:18px 0 8px}.ccmd h2{font-size:17px;margin:20px 0 8px}.ccmd h3{font-size:14.5px;margin:14px 0 4px}
+.ccmd p{margin:8px 0}.ccmd ul,.ccmd ol{margin:8px 0;padding-left:22px}.ccmd li{margin:3px 0}.ccmd a{color:var(--accent)}
+.ccmd table{border-collapse:collapse;width:100%;margin:10px 0}.ccmd th,.ccmd td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top;white-space:normal}.ccmd th{background:var(--surface-2)}
+.ccmd mark{background:var(--orange-soft);color:inherit;border-radius:4px;padding:0 3px}
+.ccbar2{display:flex;justify-content:flex-end;margin-bottom:-6px}div.ccdoc{background:var(--surface-2);flex:none}
+.ccfoot{padding:12px 18px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap;align-items:center}.ccfoot .grow{flex:1}
+@media(max-width:860px){.ccmain{flex-direction:column}.ccchat{width:auto;height:46%;border-left:0;border-top:1px solid var(--border)}}
+@media(max-width:600px){.ccm{grid-template-columns:minmax(0,1fr) auto}.ccm label{grid-column:1/-1}}
+</style>
+<script>
+/* ===== Content checker: every open content problem, page by page, with drafted text for what is missing ===== */
+(function(){
+// [key, label, colour, crawler issue pattern, AEO signals]
+const CATS=[['thin','Thin content','#7653ED',/thin content/i],['title','Page titles','#2563EB',/title/i],['description','Meta descriptions','#0D9488',/meta description/i],
+ ['h1','Main heading (H1)','#D97706',/\bh1\b/i],['alt','Image alt text','#DB2777',/alt attribute|alt text/i],
+ ['opening','Opening summary','#059669',null,['opening']],['qa','Questions & answers','#0891B2',null,['qHead','shortAns','faqSchema']],['structure','Lists & sections','#DC2626',null,['lists','sections']]];
+const CAT=Object.fromEntries(CATS.map(c=>[c[0],c])),CRAWL=CATS.filter(c=>c[3]).map(c=>c[0]),PER=25;
+const C={cat:'all',q:'',pg:0};let CUR=null;
+// drafts are saved on the server, so everyone sees them and none is paid for twice
+let saved=null;
+async function api(path,body){
+  let res;try{res=await fetch(API_BASE+'/api/content/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}
+  catch(e){throw new Error('The backend is not reachable, so the page cannot be read.')}
+  const j=await res.json().catch(()=>({}));if(!res.ok)throw new Error(res.status==404?'The server does not have the content checker yet. Update the backend and restart it.':j.error||('Request failed ('+res.status+')'));
+  return j;
+}
+function loadSaved(){if(saved)return;saved=new Set();api('drafts').then(j=>{j.paths.forEach(p=>saved.add(p));if(VIEW=='content'&&!CUR)go()}).catch(()=>{saved=null})}
+
+// pages with at least one content gap
+function gaps(ok){
+  const P=D().pages||{},out={},row=u=>out[u]||(out[u]={url:u,group:(P[u]||{}).group||'',pri:(P[u]||{}).pri||3,cats:{},needs:new Set()});
+  issues().forEach(i=>{if(i.status=='Resolved'||!ok(i.url))return;const c=CATS.find(c=>c[3]&&c[3].test(i.type));if(!c)return;const r=row(i.url);
+    (r.cats[c[0]]||(r.cats[c[0]]=[])).push(i.type+(i.evidence?' · '+i.evidence:''));r.needs.add(c[0])});
+  Object.values(P).forEach(p=>{const s=p.ai&&p.ai.aeo;if(!s||!ok(p.url))return;CATS.forEach(c=>{if(!c[4])return;const miss=c[4].filter(k=>s[k]===false);if(!miss.length)return;const r=row(p.url);
+    r.cats[c[0]]=miss.map(k=>AISIG.aeo.find(z=>z[0]==k)[2]+': missing');miss.forEach(k=>r.needs.add(k))})});
+  const core=r=>CRAWL.filter(k=>r.cats[k]).length;
+  return Object.values(out).sort((a,b)=>core(b)-core(a)||a.pri-b.pri||Object.keys(b.cats).length-Object.keys(a.cats).length||a.url.localeCompare(b.url));
+}
+const pill=(k,tip)=>'<span class="ccp" style="--c:'+CAT[k][2]+'" title="'+ckEsc(tip||'')+'">'+ckEsc(CAT[k][1])+'</span>';
+
+VIEWS.content=function(){
+  loadSaved();const F0=fpg(false),all=gaps(F0.okU),n=k=>all.filter(r=>r.cats[k]).length,drafts=saved,q=C.q.trim().toLowerCase();
+  const rows=all.filter(r=>(C.cat=='all'||r.cats[C.cat])&&(!q||r.url.toLowerCase().includes(q))),pgs=Math.max(1,Math.ceil(rows.length/PER));C.pg=Math.min(C.pg,pgs-1);
+  const cards=CATS.map(c=>'<div class="card'+(C.cat==c[0]?' on':'')+'" style="--a:'+c[2]+'" role="button" tabindex="0" onclick="ccCat(\''+c[0]+'\')" onkeydown="if(event.key==\'Enter\')ccCat(\''+c[0]+'\')"><div class="k" style="color:'+c[2]+'">'+ckEsc(c[1])+'</div><div class="v">'+n(c[0])+'</div><div class="sub">'+(c[3]?'pages with an open issue':'pages missing this for AI answers')+'</div></div>').join('');
+  const table=rows.length?'<div class="scroll"><table><tr><th>Page</th><th>What is missing</th><th></th></tr>'+rows.slice(C.pg*PER,C.pg*PER+PER).map(r=>
+    '<tr><td class="w"><div class="ccu"><a href="'+ckEsc(S.site.replace(/\/+$/,'')+r.url)+'" target="_blank" rel="noopener">'+ckEsc(r.url)+'</a></div><div class="sub">'+ckEsc(r.group)+(r.group?' · ':'')+'priority '+r.pri+'</div></td><td class="w">'+
+    CATS.filter(c=>r.cats[c[0]]).map(c=>pill(c[0],r.cats[c[0]].join('\n'))).join('')+'</td><td style="white-space:nowrap;text-align:right">'+(drafts.has(r.url)?'<span class="pill G">Draft saved</span> ':'')+
+    '<button class="b pri" data-u="'+ckEsc(r.url)+'" onclick="ccOpen(this.dataset.u)">'+(drafts.has(r.url)?'Open draft':'Suggest content')+'</button></td></tr>').join('')+'</table></div>'
+    :'<div class="sub">'+(all.length?'No pages match this filter.':'No content gaps found in the loaded crawl.')+'</div>';
+  const pager=rows.length>PER?'<div class="ccbar" style="margin:10px 0 0"><button class="b"'+(C.pg?'':' disabled')+' onclick="ccPage(-1)">&#8249; Previous</button><span class="sub">Page <b>'+(C.pg+1)+'</b> of '+pgs+'</span><button class="b"'+(C.pg<pgs-1?'':' disabled')+' onclick="ccPage(1)">Next &#8250;</button></div>':'';
+  return head('Dashboard 3b','Content checker','Every open content problem, page by page. Open a page to get suggested text for what is missing, written around what the page already says.')+demoNote()+F0.bar()+
+   '<div class="grid ccg">'+cards+'</div><div class="h">Pages to work on</div><div class="card"><div class="ccbar"><input type="search" placeholder="Search page address" value="'+ckEsc(C.q)+'" onchange="ccSearch(this.value)">'+
+   (C.cat!='all'?pill(C.cat)+'<button class="b" onclick="ccCat(\'all\')">Show all</button>':'')+'<span class="grow"></span><span class="sub"><b>'+rows.length+'</b> page'+(rows.length==1?'':'s')+'</span></div>'+table+pager+'</div>';
+};
+window.ccCat=k=>{C.cat=C.cat==k?'all':k;C.pg=0;go()};
+window.ccSearch=v=>{C.q=v;C.pg=0;go()};
+window.ccPage=d=>{C.pg+=d;go()};
+
+// ---- the suggestion window ----
+const box=()=>document.getElementById('ccov');
+const close=()=>{flush();const m=box();if(m)m.remove();CUR=null;if(VIEW=='content')go()};
+window.ccClose=close;
+document.addEventListener('keydown',e=>{if(e.key!='Escape'||!box()||CM||FX)return;const p=document.getElementById('ccpv');if(p)p.remove();else close()},true);
+
+const ver=()=>CUR.d&&(CUR.d.versions.find(v=>v.n==CUR.n)||CUR.d.versions[CUR.d.versions.length-1]);
+window.ccOpen=function(url){
+  const r=gaps(()=>true).find(x=>x.url==url);if(!r)return;
+  CUR={r,d:null,n:null,err:'',busy:false,view:'new',input:'',pending:''};
+  let m=box();if(!m){m=document.createElement('div');m.id='ccov';m.className='cm';m.onclick=e=>{if(e.target===m)close()};document.body.appendChild(m)}
+  load(false);
+};
+// the server answers from the saved drafts; Claude is called only for a page with none, for "New draft" and for chat requests
+async function run(body,failed){
+  const me=CUR,before=me.d?me.d.versions[me.d.versions.length-1].n:0;me.busy=true;me.err='';draw();
+  try{
+    await flush();
+    const j=await api('suggest',body),last=j.versions[j.versions.length-1].n;
+    if(j.source=='ai'&&saved)saved.add(me.r.url);
+    if(!me.d||last!=before)me.n=last;me.d=j;
+  }catch(e){me.err=e.message;if(failed)failed(me)}
+  me.busy=false;me.pending='';if(CUR===me)draw();
+}
+const load=force=>run({path:CUR.r.url,needs:[...CUR.r.needs],force});
+window.ccAgain=()=>{if(CUR&&!CUR.busy)load(true)};
+window.ccSay=t=>{const text=String(t||'').trim();if(!CUR||CUR.busy||!CUR.d||!text)return;CUR.pending=text;CUR.input='';run({path:CUR.r.url,instruction:text,version:CUR.n},me=>{me.input=text})};
+window.ccType=el=>{CUR.input=el.value};
+window.ccKey=e=>{if(e.key=='Enter'&&!e.shiftKey){e.preventDefault();ccSay(e.target.value)}};
+window.ccPick=n=>{flush();CUR.n=n;CUR.view='new';draw()};
+
+// typed changes are sent to the server a moment after the last key
+let timer=0,waiting=null;
+function flush(){clearTimeout(timer);const w=waiting;waiting=null;return w?api('save',w).catch(()=>{if(CUR){CUR.err='Your last change could not be saved. Copy the text before closing.';draw()}}):Promise.resolve()}
+
+// ---- one view at a time: the page as it is (Original) or the improved one (New). New is editable: short meta lines, then the whole page text in one box.
+window.ccView=v=>{CUR.view=v;draw()};
+const LIM={title:[50,60],description:[150,160]};
+const off=(k,v)=>!!LIM[k]&&(v.length<LIM[k][0]||v.length>LIM[k][1]);
+const countText=(k,v)=>LIM[k]?v.length+' / '+LIM[k][0]+'–'+LIM[k][1]:'';
+window.ccEdit=function(el){const k=el.dataset.k,v=ver();v.s[k]=el.value;
+  if(waiting&&(waiting.path!=CUR.r.url||waiting.version!=v.n))flush();
+  if(CUR.d.source=='ai'){waiting=waiting||{path:CUR.r.url,version:v.n,fields:{}};waiting.fields[k]=el.value;clearTimeout(timer);timer=setTimeout(flush,800)}
+  const n=box().querySelector('.ccn[data-for="'+k+'"]');if(n){n.textContent=countText(k,el.value);n.classList.toggle('off',off(k,el.value))}};
+const row=(label,value,k)=>'<label>'+label+'</label>'+(k=='description'?'<textarea data-k="description" rows="2" oninput="ccEdit(this)">'+ckEsc(value)+'</textarea>':k?'<input data-k="'+k+'" value="'+ckEsc(value)+'" oninput="ccEdit(this)">':'<div class="ccv">'+(value?ckEsc(value):'<span style="color:var(--bad)">Missing</span>')+'</div>')+
+  '<span class="ccn'+(k&&off(k,value)?' off':'')+'"'+(k?' data-for="'+k+'"':'')+'>'+countText(k||'',value||'')+'</span>';
+
+// questions under the FAQ heading of the edited text, for the FAQ structured data
+function faqs(body){const part=body.split(/^## +(?:frequently asked questions|faqs?)\b.*$/im)[1];if(!part)return[];
+  return part.split(/^## /m)[0].split(/^### +/m).slice(1).map(b=>{const l=b.trim().split('\n');return{q:l[0].trim(),a:l.slice(1).join(' ').replace(/\*\*/g,'').trim()}}).filter(f=>f.q&&f.a)}
+function textFor(what){
+  const s=ver().s;
+  if(what=='faqld')return '<script type="application/ld+json">'+JSON.stringify({'@context':'https://schema.org','@type':'FAQPage',mainEntity:faqs(s.body).map(f=>({'@type':'Question',name:f.q,acceptedAnswer:{'@type':'Answer',text:f.a}}))},null,2).replace(/</g,'\\u003c')+'<\/script>';
+  return ['Page title: '+s.title,'Meta description: '+s.description,s.slug&&'URL slug: '+s.slug,'',s.body,(s.alts||[]).length&&'\nImage alt text\n'+s.alts.map(a=>a.src+' : '+a.alt).join('\n')].filter(x=>x!==false&&x!==0&&x!==undefined).join('\n');
+}
+window.ccCopy=function(el){const t=textFor(el.dataset.c),done=ok=>{const was=el.textContent;el.textContent=ok?'Copied':'Copy failed';setTimeout(()=>el.textContent=was,1200)};
+  if(navigator.clipboard)navigator.clipboard.writeText(t).then(()=>done(true),()=>done(false));else done(false)};
+
+function mdHtml(md){
+  const site=S.site.replace(/\/+$/,''),out=[],lines=String(md||'').split('\n');
+  const inline=t=>ckEsc(t).replace(/\[([^\]]+)\]\((\/[^)\s]*)\)/g,(m,x,u)=>'<a href="'+site+u+'" target="_blank" rel="noopener">'+x+'</a>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+  const cells=l=>l.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim());
+  let para=[],list='';
+  const flush=()=>{if(para.length)out.push('<p>'+inline(para.join(' '))+'</p>');para=[];if(list)out.push('</'+list+'>');list=''};
+  for(let i=0;i<lines.length;i++){
+    const l=lines[i].trim();let m;
+    if(!l){flush();continue}
+    if(m=l.match(/^(#{1,3})\s+(.*)/)){flush();out.push('<h'+m[1].length+'>'+inline(m[2])+'</h'+m[1].length+'>');continue}
+    if(l[0]=='|'&&/^[\s|:-]+$/.test((lines[i+1]||'').trim())&&(lines[i+1]||'').includes('-')){flush();let h='<table><tr>'+cells(l).map(c=>'<th>'+inline(c)+'</th>').join('')+'</tr>';
+      for(i+=2;i<lines.length&&lines[i].trim()[0]=='|';i++)h+='<tr>'+cells(lines[i]).map(c=>'<td>'+inline(c)+'</td>').join('')+'</tr>';i--;out.push(h+'</table>');continue}
+    if(m=l.match(/^(?:([-*])|\d+\.)\s+(.*)/)){const t=m[1]?'ul':'ol';if(para.length||list&&list!=t)flush();if(!list){out.push('<'+t+'>');list=t}out.push('<li>'+inline(m[2])+'</li>');continue}
+    if(list)flush();para.push(l);
+  }
+  flush();return out.join('');
+}
+window.ccToggle=()=>{CUR.edit=!CUR.edit;draw()};
+const nameOf=(c,url)=>(c&&(c.h1[0]||c.title))||decodeURIComponent(url.split('/').filter(Boolean).pop()||'Home').replace(/[-_]+/g,' ').replace(/^\w/,x=>x.toUpperCase());
+// the page's content problems in plain words, ticked when the draft on screen solves them
+function checks(){
+  const s=ver().s,c=CUR.d.current,body=s.body||'',words=(body.replace(/\]\([^)]*\)/g,' ').match(/[\p{L}\p{N}']+/gu)||[]).length;
+  const t=(s.title||'').length,d=(s.description||'').length,h1=(body.match(/^# /gm)||[]).length,q=faqs(body).length,need=Math.min(c.imagesWithoutAlt||0,8);
+  const open=body.split('\n').map(l=>l.trim()).filter(l=>l&&l[0]!='#')[0]||'';
+  const all={
+    thin:[words>=300,'Page has enough text',words+' words now, was '+c.words+(words>=300?'':'. 300 or more is needed')],
+    title:[!off('title',s.title||''),'Page title is the right length',t+' characters, aim for 50 to 60'],
+    description:[!off('description',s.description||''),'Search description is written',d+' characters, aim for 150 to 160'],
+    h1:[h1==1,'Page has one main heading',h1+' main heading'+(h1==1?'':'s')+' in the draft'],
+    alt:[(s.alts||[]).length>=need,'Images have a text description',(s.alts||[]).length+' of '+need+' written'],
+    opening:[open.length>=40&&open[0]!='|'&&!/^[-*] /.test(open),'Page opens with a short summary','The first lines say what this is'],
+    qa:[q>0,'Buyer questions are answered',q?q+' questions with answers':'No questions added yet'],
+    structure:[/^([-*] |\d+\. |\|)/m.test(body)&&(body.match(/^## /gm)||[]).length>1,'Easy to scan','Sections with lists or a table']};
+  return CATS.filter(x=>CUR.r.cats[x[0]]).map(x=>[...all[x[0]],x[0]]);
+}
+function issuePop(){
+  const list=checks(),done=list.filter(x=>x[0]).length;
+  return '<div class="ccpop" role="dialog" aria-label="Issues"><h4>'+done+' of '+list.length+' issues solved by this draft</h4>'+
+    list.map(x=>'<div class="cck'+(x[0]?' ok':'')+'"><i>'+(x[0]?'✓':'')+'</i><div>'+x[1]+'<span>'+ckEsc(x[2])+'</span><button class="ccln" data-k="'+x[3]+'" onclick="ccCode(this.dataset.k)">View code</button></div>'+(!x[0]&&CUR.d.source=='ai'?'<button class="b"'+(CUR.busy?' disabled':'')+' data-k="'+x[3]+'" onclick="ccFix(this.dataset.k)">Fix</button>':'')+'</div>').join('')+
+    '<div class="ccn" style="margin-top:6px">They close on the dashboard after the text is published and the site is checked again.</div></div>';
+}
+window.ccIssues=()=>{CUR.pop=!CUR.pop;draw()};
+// what an unticked issue asks Claude for when "Fix" is pressed
+const FIX={thin:'Add useful detail so the page has at least 300 words, using only confirmed facts.',title:'Rewrite the page title so it is 50 to 60 characters.',
+  description:'Rewrite the meta description so it is 150 to 160 characters.',h1:'Use exactly one main heading.',alt:'Write alt text for every image that has none.',
+  opening:'Start the page with a short summary of what this is.',qa:'Add 3 buyer questions with short answers.',structure:'Make the page easy to scan with sections and lists.'};
+window.ccFix=k=>{CUR.pop=false;ccSay(FIX[k])};
+// the live page with this draft in it. The frame is sandboxed, so nothing in it can touch the dashboard.
+window.ccPreview=async function(){
+  await flush();const me=CUR;
+  let m=document.getElementById('ccpv');if(!m){m=document.createElement('div');m.id='ccpv';m.className='cm';m.onclick=e=>{if(e.target===m)m.remove()};document.body.appendChild(m)}
+  m.innerHTML='<div class="cmb ccw wide" role="dialog" aria-modal="true" aria-label="Preview in page"><div class="cchd"><div class="nm"><b>Preview in page</b><div class="ccn">'+ckEsc(me.r.url)+' · option '+ver().n+' · not published</div></div><span class="seg"><button class="on" onclick="ccDevice(this,false)">Desktop</button><button onclick="ccDevice(this,true)">Mobile</button></span><button class="cmx" onclick="document.getElementById(\'ccpv\').remove()" aria-label="Close">&#10005;</button></div><div class="ccframe"><div class="sub" style="padding:24px">Opening the page…</div></div></div>';
+  const frame=m.querySelector('.ccframe');
+  try{const j=await api('preview?path='+encodeURIComponent(me.r.url)+'&version='+ver().n);
+    const f=document.createElement('iframe');f.setAttribute('sandbox','allow-scripts allow-popups');f.title='Page preview';f.srcdoc=j.html;frame.replaceChildren(f)}
+  catch(e){frame.innerHTML='<div class="note" style="margin:18px">'+ckEsc(e.message)+'</div>'}
+};
+window.ccDevice=(b,phone)=>{b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));document.querySelector('#ccpv .ccframe').classList.toggle('phone',phone)};
+// the dashboard's code window, opened for this page and one kind of issue
+const CODETYPE={thin:'Thin content',title:'Missing title tag',description:'Missing meta description',h1:'Missing H1',alt:'Images missing alt attribute',opening:'Thin content',qa:'Thin content',structure:'Thin content'};
+window.ccCode=function(k){
+  k=k||CATS.map(c=>c[0]).find(x=>CUR.r.cats[x])||'thin';CUR.pop=false;draw();
+  openCode('content@'+CUR.r.url,{i:{id:CAT[k][1],title:'Code behind this page',type:CODETYPE[k],sev:'',url:CUR.r.url,content:true,fix:'',evidence:(CUR.r.cats[k]||[]).join(', ')}});
+};
+const CHIPS=['Make it shorter','More technical','Write for the buyer','3 other title ideas'];
+function chatPanel(){
+  const {d,busy,pending,input}=CUR;
+  const msgs=d.chat.map(x=>'<div class="ccmsg'+(x.role=='user'?' me':'')+'">'+ckEsc(x.text)+(x.n&&d.versions.some(v=>v.n==x.n)?'<button onclick="ccPick('+x.n+')">Show option '+x.n+'</button>':'')+'</div>').join('');
+  return '<aside class="ccchat"><div class="cclog">'+(msgs||(pending?'':'<div class="ccn">Ask for another version or ask a question. Each version is kept as an option.</div>'))+
+    (pending?'<div class="ccmsg me">'+ckEsc(pending)+'</div><div class="ccmsg">Writing…</div>':'')+'</div>'+
+    '<div class="ccchips">'+CHIPS.map(c=>'<button'+(busy?' disabled':'')+' onclick="ccSay(this.textContent)">'+c+'</button>').join('')+'</div>'+
+    '<div class="ccsend"><textarea id="ccin" rows="2" maxlength="500" placeholder="Ask Claude to change something" aria-label="Ask Claude to change something" oninput="ccType(this)" onkeydown="ccKey(event)">'+ckEsc(input)+'</textarea><button class="b pri"'+(busy?' disabled':'')+' onclick="ccSay(document.getElementById(\'ccin\').value)">Send</button></div></aside>';
+}
+
+function draw(){
+  const m=box();if(!m||!CUR)return;const {r,d,busy,err,view}=CUR,v=ver(),c=d&&d.current,s=v&&v.s,href=S.site.replace(/\/+$/,'')+r.url,orig=view=='old';
+  const old=m.querySelector('.ccbody'),shown=CUR.n+view+!!CUR.edit,top=old&&m.dataset.shown==shown?old.scrollTop:0,typing=document.activeElement&&document.activeElement.id=='ccin';
+  let body='';
+  if(!d)body=busy?'<div class="sub">Reading the page and writing the new version. This can take up to a minute…</div>':'';
+  if(busy&&d&&!CUR.pending)body+='<div class="sub">Writing a new draft…</div>';
+  if(err)body+='<div class="note">'+ckEsc(err)+'</div>';
+  if(d&&orig)body+='<div class="ccm">'+row('Page title',c.title)+row('Description',c.description)+row('Address',r.url)+row('H1',c.h1.join(' | '))+'</div><div class="ccn">'+c.words+' words on the page</div><div class="ccdoc">'+ckEsc(c.body)+'</div>';
+  else if(d){
+    if(d.note)body+='<div class="note">'+ckEsc(d.note)+'</div>';
+    const opts=d.versions.length>1?'<span class="seg">'+d.versions.map(x=>'<button class="'+(x.n==v.n?'on':'')+'" title="'+ckEsc(x.label)+'" onclick="ccPick('+x.n+')">Option '+x.n+'</button>').join('')+'</span>':'';
+    body+='<div class="ccm">'+row('Page title',s.title,'title')+row('Description',s.description,'description')+(s.slug?row('URL slug',s.slug,'slug'):'')+(s.keyword?row('Keyword',s.keyword,'keyword'):'')+'</div>'+
+     '<div class="ccbar2 ccopts">'+opts+'<span style="flex:1"></span><button class="b" onclick="ccToggle()">'+(CUR.edit?'Preview':'Edit text')+'</button></div>'+
+     (CUR.edit?'<textarea class="ccdoc" data-k="body" oninput="ccEdit(this)">'+ckEsc(s.body)+'</textarea>':'<div class="ccdoc ccmd">'+mdHtml(s.body)+'</div>')+
+     ((s.alts||[]).length?'<div class="ccn"><b>Image alt text:</b> '+s.alts.map(a=>ckEsc(a.src.split('/').pop()+' → '+a.alt)).join(' · ')+'</div>':'')+
+     ((s.visuals||[]).length?'<div class="ccn"><b>Visuals to add:</b> '+s.visuals.map(ckEsc).join(' · ')+'</div>':'')+
+     '<div class="ccn">Check every line before publishing'+'.'+(s.slug?' Changing a live address needs a redirect.':'')+' Nothing on the website is changed from here.</div>';
+  }
+  const any=d&&v&&!orig,chat=any&&d.source=='ai';
+  m.innerHTML='<div class="cmb ccw'+(chat?' wide':'')+'" role="dialog" aria-modal="true" aria-label="Suggested content"><div class="cchd"><div class="nm"><a href="'+ckEsc(href)+'" target="_blank" rel="noopener">'+ckEsc(nameOf(c,r.url))+' ↗</a></div>'+(any?'<button class="b" aria-expanded="'+!!CUR.pop+'" onclick="ccIssues()">Show issues ('+checks().filter(x=>x[0]).length+'/'+checks().length+')</button>':'')+
+   '<span class="seg"><button class="'+(orig?'on':'')+'" onclick="ccView(\'old\')">Original</button><button class="'+(orig?'':'on')+'" onclick="ccView(\'new\')">New</button></span><button class="cmx" onclick="ccClose()" aria-label="Close">&#10005;</button></div>'+
+   '<div class="ccmain"><div class="ccleft"><div class="ccbody">'+body+'</div><div class="ccfoot"><span class="ccn">'+(v?(d.source=='ai'?'Written by Claude':'Taken from the page text')+' · '+new Date(v.at).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'')+'</span><span class="grow"></span>'+
+   (chat?'<button class="b" onclick="ccPreview()">Preview in page</button>':'')+(d?'<button class="b" onclick="ccCode()">View code</button>':'')+
+   (any&&faqs(s.body).length?'<button class="b" data-c="faqld" onclick="ccCopy(this)">Copy FAQ schema</button>':'')+'<button class="b"'+(busy?' disabled':'')+' onclick="ccAgain()">New draft</button>'+(any?'<button class="b pri" data-c="all" onclick="ccCopy(this)">Copy all</button>':'')+'</div></div>'+(chat?chatPanel():'')+'</div>'+(any&&CUR.pop?issuePop():'')+'</div>';
+  m.dataset.shown=shown;m.querySelector('.ccbody').scrollTop=top;
+  const log=m.querySelector('.cclog');if(log)log.scrollTop=log.scrollHeight;
+  if(typing){const i=m.querySelector('#ccin');if(i)i.focus()}
+}
+if(VIEW=='content')go();
 })();
 </script>
 <script>fetch("/auth/me",{credentials:"same-origin"}).then(r=>r.ok?r.json():null).then(m=>{if(!m)return;window.ME=m;const e=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));const ini=m.name.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()||"?";document.getElementById("usr").innerHTML='<div class="u"><div class="h"><div class="av">'+e(ini)+'</div><div style="min-width:0"><div class="nm">'+e(m.name)+'</div><div class="rl">'+(m.designation?e(m.designation)+" · ":"")+'<i>'+e(m.role)+'</i></div></div></div><div class="bt">'+(m.role==="admin"?'<a class="adm" href="/auth/admin">Manage users</a>':"")+'<a href="/auth/change-password">Password</a><form method="post" action="/auth/logout"><button type="submit">Sign out</button></form></div></div>'}).catch(()=>{})</script>

@@ -16,6 +16,7 @@ import { createEmailReport } from './emailreport.js';
 import { createMediumCost } from './mediumcost.js';
 import { createClarityDaily } from './claritydaily.js';
 import { createPaidForms } from './paidforms.js';
+import { handleContent, dbStore } from './content.js';
 
 let cache = null, cacheAt = 0, building = null, ckIndexed = false;
 async function state() {
@@ -62,6 +63,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (await emailReport.handle(req, res, url)) return;
     if (await mediumCost.handle(req, res, url)) return;
+    if (await handleContent(req, res, url, { llm: ask.llm, store: dbStore(getDb), pages: async () => (await stateForAsk()).live?.pages })) return;   // Content checker: draft the content a page is missing (content.js)
     if (url.pathname.startsWith('/api/ask') && await ask.handle(req, res, url)) return;
     if (req.method === 'GET' && url.pathname === '/api/state') {
       if (url.searchParams.get('fresh') === '1') cache = null;

@@ -668,5 +668,5 @@ Rules:
       return true;
     }
   }
-  return { handle, tools: TOOLS, runTool, systemPrompt, maskDeep, identity, settings: () => ({ ...settings }) };
+  return { handle, tools: TOOLS, runTool, systemPrompt, maskDeep, identity, settings: () => ({ ...settings }), llm: () => ({ key: settings.enabled ? apiKey() : '', model: settings.model }) };
 }
