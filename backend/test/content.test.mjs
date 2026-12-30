@@ -105,7 +105,7 @@ test('the page preview drops site scripts and cannot be broken out of', () => {
 test('links to pages that no longer load are removed', async () => {
   const real = globalThis.fetch;
   globalThis.fetch = async (u) => new Response('', { status: String(u).endsWith('/gone') ? 404 : 200 });
-  try { assert.equal(await liveLinks('- [a](/here)\n- [b](/gone)'), '- [a](/here)'); }
+  try { assert.equal(await liveLinks('See our [old range](/gone) today.\n- [a](/here)\n- [b](/gone)'), 'See our old range today.\n- [a](/here)'); }
   finally { globalThis.fetch = real; }
 });
 

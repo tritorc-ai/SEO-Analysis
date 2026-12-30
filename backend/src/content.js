@@ -162,6 +162,7 @@ On-page
 - title: 50 to 60 characters, primary keyword near the front.
 - description: 150 to 160 characters, action-oriented, says the benefit.
 - slug: short, descriptive, lower-case words with hyphens, containing the primary keyword (last part of the address only).
+- Internal links in the text: put 2 to 4 links inside the sentences and bullets of the body (not in headings or tables), each where a reader would want that page, as [descriptive anchor text](/address). Use only addresses from the list given, link each page once, and word the sentence so it reads naturally without the link. Leave links out rather than force one that does not fit.
 - Add a "## Related pages" section with 3 to 5 links, chosen only from the list given, as "- [descriptive anchor text](/address)".
 - visuals: 2 to 4 short suggestions for images, tables or videos and where to place them.
 - alts: alt text for each image listed as having none (empty list if none are listed).
@@ -230,14 +231,17 @@ export function tidy(ai, page, links) {
   };
 }
 
-// the crawl can be weeks old: open each suggested link and keep it only if the page still loads. A dead one leaves its list line.
+// the crawl can be weeks old: open each suggested link and keep it only if the page still loads. A dead one takes its
+// "Related pages" line with it; inside a sentence only the link goes and the words stay.
 export async function liveLinks(body) {
   const found = [...new Set([...body.matchAll(/\]\((\/[^)\s]*)\)/g)].map((m) => m[1]))];
   const dead = new Set((await Promise.all(found.map(async (p) => {
     try { const r = await fetch(pageUrl(p), { redirect: 'manual', signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'TRITORC-content-checker' } }); await r.body?.cancel(); return r.status === 200 ? null : p; }
     catch { return p; }
   }))).filter(Boolean));
-  return dead.size ? body.split('\n').filter((l) => ![...dead].some((p) => l.includes('](' + p + ')'))).join('\n') : body;
+  if (!dead.size) return body;
+  const only = /^\s*[-*] \[[^\]]*\]\(([^)\s]*)\)\s*$/; // a list line that is nothing but the link
+  return body.split('\n').filter((l) => !dead.has(l.match(only)?.[1])).join('\n').replace(/\[([^\]\n]+)\]\(([^)\s]*)\)/g, (m, text, u) => (dead.has(u) ? text : m));
 }
 
 // ---- saved drafts: kept per page so the same draft is never paid for twice. A document holds the options made so far and the chat.
