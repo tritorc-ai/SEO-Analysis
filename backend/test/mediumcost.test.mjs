@@ -2,7 +2,7 @@ import './env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { cleanEntry, createMediumCost, metaByMonth, monthsBetween } from '../src/mediumcost.js';
+import { cleanEntry, createMediumCost, googleByMonth, metaByMonth, monthsBetween } from '../src/mediumcost.js';
 import { fetchMeta } from '../src/jobs/paid.js';
 
 const row = (o) => ({ platform: 'meta', date: '2026-12-03', inr: 100, reach: 50, clicks: 5, messages: 2, conversions: 1, ...o });
@@ -11,6 +11,12 @@ test('Meta: sums per month; an incomplete figure is null, not a part of the tota
   const m = metaByMonth([row(), row({ inr: 50.5, clicks: 1 }), row({ date: '2026-11-30', messages: undefined }), row({ platform: 'google', inr: 999 })]);
   assert.deepEqual(m['2026-12'], { cost: 150.5, outreach: 100, messages: 4, clicks: 6, leads: 2 }); assert.deepEqual(Object.keys(metaByMonth([row(), row({ date: '2026-12-04' })], [], 10)), ['2026-12-03', '2026-12-04']); assert.equal(m['2026-11'].messages, null); assert.equal(m['2026-11'].cost, 100);
   assert.equal(metaByMonth([row()], ['AED'])['2026-12'].cost, null);
+});
+test('Google Ads: all regions and each one; a missing exchange rate leaves out only its own cost', () => {
+  const g = (account, o) => row({ platform: 'google', account, impressions: 100, ...o }), G = 'Tritorc GCC · 843-499-6890', I = 'Tritorc India · 447-676-3100';
+  const m = googleByMonth([g(G), g(G, { date: '2026-12-04', inr: 0.55 }), g(I, { inr: 40, clicks: 2 }), g(I, { date: '2026-11-30' }), row()]);
+  assert.deepEqual(m['2026-12'], { all: { cost: 140.55, clicks: 12, shown: 300 }, regions: { GCC: { cost: 100.55, clicks: 10, shown: 200 }, India: { cost: 40, clicks: 2, shown: 100 } } }); assert.deepEqual(Object.keys(m['2026-11'].regions), ['India']);
+  const x = googleByMonth([g(G, { inr: null }), g(G), g(I)])['2026-12']; assert.equal(x.all.cost, null); assert.equal(x.regions.GCC.cost, null); assert.equal(x.regions.GCC.clicks, 10); assert.equal(x.regions.India.cost, 100);
 });
 test('typed numbers', () => {
   assert.deepEqual(cleanEntry({ cost: '12,500.555', outreach: '', messages: '0', clicks: 7 }), { cost: 12500.56, outreach: null, messages: 0, clicks: 7 });
@@ -35,5 +41,7 @@ test('page data: who may see and change it, and what is saved', async (t) => {
   assert.equal((await call('GET', '?from=2020-01&to=2026-12')).code, 400); assert.equal(r.j.metaDays, undefined);
   r = await call('GET', '?from=2026-10&to=2026-12&days=1'); assert.equal(r.j.today, '2026-12-24'); assert.deepEqual(Object.keys(r.j.metaDays), ['2026-12-03']); assert.equal(r.j.metaDays['2026-12-03'].cost, 100); assert.equal(r.j.metaRead, true);
   assert.equal((await call('GET', '?from=2026-08&to=2026-12&days=1')).code, 400);
+  paid = async () => ({ rows: [row(), row({ platform: 'google', account: 'Tritorc APAC · 535-950-9268' })], fxMissing: ['AED'], skipped: [row({ platform: 'google', account: 'Tritorc GCC · 843-499-6890', currency: 'AED', inr: null })] });
+  r = await call('GET', '?days=1'); assert.deepEqual(r.j.regions, ['APAC', 'GCC']); assert.equal(r.j.months[0].meta.cost, 100); assert.equal(r.j.months[0].google.all.cost, null); assert.equal(r.j.googleDays['2026-12-03'].regions.APAC.cost, 100); assert.match(r.j.notes[0], /Google Ads.*AED/);
   paid = async () => { throw new Error('down'); }; r = await call('GET', ''); assert.equal(r.code, 200); assert.equal(r.j.months[0].meta, null); assert.match(r.j.notes[0], /Meta/); assert.equal(r.j.metaRead, false);
 });

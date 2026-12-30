@@ -43,12 +43,12 @@ const iso = (d) => d.toISOString().slice(0, 10);
 async function paidRows(db, from, to, coll = 'paid_rows') {
   const rows = await db.collection(coll).find({ siteId: cfg.siteId, date: { $gte: new Date(from + 'T00:00:00Z'), $lte: new Date(to + 'T00:00:00Z') } }, { projection: { _id: 0 } }).toArray();
   let fxMissing = new Set();
-  const out = [];
+  const out = [], skipped = [];
   for (const r of rows) {
-    const rate = inrRate(r.currency); if (rate == null) { fxMissing.add(r.currency); continue; }
+    const rate = inrRate(r.currency); if (rate == null) { fxMissing.add(r.currency); skipped.push({ ...r, date: iso(r.date instanceof Date ? r.date : new Date(r.date)), inr: null }); continue; }
     out.push({ ...r, date: iso(r.date instanceof Date ? r.date : new Date(r.date)), inr: n(r.spend) * rate, platformLabel: PLATFORM[r.platform] || r.platform, team: r.platform === 'google' ? (TEAM_OF_ACCOUNT.find(([re]) => re.test(r.account || '')) || [])[1] || 'Group-wide' : 'Group-wide' });
   }
-  return { rows: out, fxMissing: [...fxMissing] };
+  return { rows: out, fxMissing: [...fxMissing], skipped };   // skipped: the rows without an exchange rate
 }
 // The same rows for other pages. Exchange rates come from the Lead Desk, so make sure they are loaded.
 export async function paidInr(db, from, to) { if (leaddeskReady()) await load().catch(() => {}); return paidRows(db, from, to); }
