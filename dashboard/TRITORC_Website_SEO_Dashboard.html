@@ -2440,7 +2440,7 @@ textarea.ccdoc{resize:vertical;font-weight:400}div.ccmd{white-space:normal;backg
 .ccmd table{border-collapse:collapse;width:100%;margin:10px 0}.ccmd th,.ccmd td{border:1px solid var(--border);padding:6px 10px;text-align:left;vertical-align:top;white-space:normal}.ccmd th{background:var(--surface-2)}
 .ccmd mark{background:var(--orange-soft);color:inherit;border-radius:4px;padding:0 3px}
 .ccbar2{display:flex;justify-content:flex-end;margin-bottom:-6px}div.ccdoc{background:var(--surface-2);flex:none}
-.ccfoot{padding:12px 18px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap;align-items:center}.ccfoot .grow{flex:1}
+.ccfoot{padding:12px 18px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap;align-items:center}.ccfoot .grow{flex:1}.ccfoot .b{padding-left:11px;padding-right:11px;white-space:nowrap}.ccfoot{gap:6px}
 @media(max-width:860px){.ccmain{flex-direction:column}.ccchat{width:auto;height:46%;border-left:0;border-top:1px solid var(--border)}}
 @media(max-width:600px){.ccm{grid-template-columns:minmax(0,1fr) auto}.ccm label{grid-column:1/-1}}
 </style>
@@ -2592,12 +2592,48 @@ function issuePop(){
     list.map(x=>'<div class="cck'+(x[0]?' ok':'')+'"><i>'+(x[0]?'✓':'')+'</i><div>'+x[1]+'<span>'+ckEsc(x[2])+'</span><button class="ccln" data-k="'+x[3]+'" onclick="ccCode(this.dataset.k)">View code</button></div>'+(!x[0]&&CUR.d.source=='ai'?'<button class="b"'+(CUR.busy?' disabled':'')+' data-k="'+x[3]+'" onclick="ccFix(this.dataset.k)">Fix</button>':'')+'</div>').join('')+
     '<div class="ccn" style="margin-top:6px">They close on the dashboard after the text is published and the site is checked again.</div></div>';
 }
-window.ccIssues=()=>{CUR.pop=!CUR.pop;draw()};
+window.ccIssues=()=>{CUR.pop=!CUR.pop;CUR.notes=false;draw()};
+// what the writer kept, changed and was not sure of. For the editor only, never part of the page text.
+function notePop(){
+  const s=ver().s,part=(h,l)=>(l||[]).length?'<h4>'+h+'</h4><ul style="margin:0 0 10px;padding-left:18px">'+l.map(x=>'<li>'+ckEsc(x)+'</li>').join('')+'</ul>':'';
+  return '<div class="ccpop" role="dialog" aria-label="Review notes">'+part('Check with a technical expert',s.verify)+part('Changes made',s.changes)+part('Technical facts kept',s.facts)+'</div>';
+}
+window.ccNotes=()=>{CUR.notes=!CUR.notes;CUR.pop=false;draw()};
 // what an unticked issue asks Claude for when "Fix" is pressed
 const FIX={thin:'Add useful detail so the page has at least 300 words, using only confirmed facts.',title:'Rewrite the page title so it is 50 to 60 characters.',
   description:'Rewrite the meta description so it is 150 to 160 characters.',h1:'Use exactly one main heading.',alt:'Write alt text for every image that has none.',
   opening:'Start the page with a short summary of what this is.',qa:'Add 3 buyer questions with short answers.',structure:'Make the page easy to scan with sections and lists.'};
 window.ccFix=k=>{CUR.pop=false;ccSay(FIX[k])};
+// Google's own figures for the live page, from what the dashboard already syncs. They describe today's page, never the draft.
+function googleBox(url){
+  const p=S.demo?null:D().pages[url],g=p&&p.gsc,was=p&&p.gscp,live=S.site.replace(/\/+$/,'')+url;
+  const pos=x=>x&&x.i?(x.ps/x.i).toFixed(1):'–',ctr=x=>x&&x.i?(x.c/x.i*100).toFixed(1)+'%':'–';
+  const line=(name,now,before)=>'<tr><td>'+name+'</td><td class="n">'+now+'</td><td class="n">'+before+'</td></tr>';
+  const q=S.demo?[]:D().queries.filter(x=>x.page==url).sort((a,b)=>b.i-a.i).slice(0,5);
+  const lh=(name,d)=>d?'<tr><td>'+name+'</td><td class="n">'+(d.s??'–')+'</td><td class="n">'+(d.p??'–')+'</td></tr>':'';
+  const speed=p&&p.lh?lh('Mobile',p.lh.m)+lh('Desktop',p.lh.d):'';
+  return '<div><b>From Google · the live page today</b><div class="ccn">Search Console, last 28 days · Index status: '+ckEsc(p&&p.idx&&p.idx!='Not inspected'?p.idx:'not checked yet')+'</div></div>'+
+    (g?'<div class="card" style="flex:none"><table><tr><th>Search Console</th><th class="n">Last 28 days</th><th class="n">28 days before</th></tr>'+line('Clicks',g.c,was?was.c:'–')+line('Times shown in search',g.i,was?was.i:'–')+line('Click rate',ctr(g),ctr(was))+line('Average position',pos(g),pos(was))+'</table></div>':'<div class="ccn">No search data for this page in this period.</div>')+
+    (q.length?'<div class="ccn"><b>Searches that showed this page:</b> '+q.map(x=>ckEsc(x.q)+' (position '+(+x.p).toFixed(1)+')').join(' · ')+'</div>':'')+
+    (speed?'<div class="card" style="flex:none"><table><tr><th>PageSpeed Insights</th><th class="n">SEO</th><th class="n">Speed</th></tr>'+speed+'</table></div>':'<div class="ccn">PageSpeed has not measured this page yet.</div>')+
+    '<div class="ccn"><a href="https://pagespeed.web.dev/analysis?url='+encodeURIComponent(live)+'" target="_blank" rel="noopener">Run PageSpeed now ↗</a> · <a href="https://search.google.com/search-console" target="_blank" rel="noopener">Open Search Console ↗</a></div>';
+}
+// the dashboard's own page score, today and with this draft. Computed by fixed rules on the server, never by Claude.
+window.ccScore=async function(){
+  await flush();const me=CUR,n=ver().n;
+  let m=document.getElementById('ccpv');if(!m){m=document.createElement('div');m.id='ccpv';m.className='cm';m.onclick=e=>{if(e.target===m)m.remove()};document.body.appendChild(m)}
+  const frame=body=>{m.innerHTML='<div class="cmb ccw" role="dialog" aria-modal="true" aria-label="SEO check"><div class="cchd"><div class="nm"><b>SEO check</b><div class="ccn">'+ckEsc(me.r.url)+' · option '+n+' · same rules as the dashboard score</div></div><button class="cmx" onclick="document.getElementById(\'ccpv\').remove()" aria-label="Close">&#10005;</button></div><div class="ccbody">'+body+'</div></div>'};
+  frame('<div class="sub">Scoring the page…</div>');
+  try{const j=await api('score?path='+encodeURIComponent(me.r.url)+'&version='+n),a=j.now,b=j.draft;
+    const pct=v=>v==null?null:Math.round(v*100),all=x=>{const v=score(x);return v==null?null:Math.round(v)};
+    const line=(name,x,y,big)=>'<tr'+(big?' style="font-weight:700;font-size:15px"':'')+'><td>'+name+'</td><td class="n">'+(x??'–')+'</td><td class="n">'+(y??'–')+'</td><td class="n" style="color:'+(y>x?'#059669':y<x?'#DC2626':'inherit')+'">'+(x==null||y==null||x==y?'':(y>x?'+':'')+(y-x))+'</td></tr>';
+    const names={crawl:'Crawling and canonical',meta:'Title and description',content:'Content and headings',links:'Internal links',schema:'Structured data',other:'Images and other'};
+    const left=b.gaps.map(g=>'<li><b>'+names[g.part]+':</b> '+ckEsc(g.text)+'</li>').concat(['aeo','geo'].flatMap(k=>AISIG[k].filter(c=>b[k]!=null&&!b.sig[k][c[0]]).map(c=>'<li><b>'+k.toUpperCase()+':</b> '+ckEsc(c[4])+'</li>')));
+    frame(googleBox(me.r.url)+'<div style="margin-top:6px"><b>Before you publish · our estimate</b><div class="ccn">Google cannot score text that is not live yet.</div></div><div class="card" style="flex:none"><table><tr><th>Score out of 100</th><th class="n">Now</th><th class="n">With this text</th><th class="n">Change</th></tr>'+line('Page score',all(a),all(b),true)+Object.keys(names).map(k=>line(names[k],pct(a.chk[k]),pct(b.chk[k]))).join('')+line('AEO (answer engines)',pct(a.aeo),pct(b.aeo),true)+line('GEO (AI tools)',pct(a.geo),pct(b.geo),true)+'</table></div>'+
+      '<div class="ccn">Words on the page: '+a.words+' now, about '+b.words+' with this text.</div>'+(left.length?'<div><b>Still holding the score back</b><ul style="margin:6px 0;padding-left:18px">'+left.join('')+'</ul></div>':'')+
+      '<div class="ccn">An estimate: the text is placed into today’s page and scored. It does not predict a Google ranking, and page speed is not part of it. Internal links count by each link here, so that part can differ from the dashboard table.</div>');}
+  catch(e){frame('<div class="note">'+ckEsc(e.message)+'</div>')}
+};
 // the live page with this draft in it. The frame is sandboxed, so nothing in it can touch the dashboard.
 window.ccPreview=async function(){
   await flush();const me=CUR;
@@ -2644,11 +2680,11 @@ function draw(){
      '<div class="ccn">Check every line before publishing'+'.'+(s.slug?' Changing a live address needs a redirect.':'')+' Nothing on the website is changed from here.</div>';
   }
   const any=d&&v&&!orig,chat=any&&d.source=='ai';
-  m.innerHTML='<div class="cmb ccw'+(chat?' wide':'')+'" role="dialog" aria-modal="true" aria-label="Suggested content"><div class="cchd"><div class="nm"><a href="'+ckEsc(href)+'" target="_blank" rel="noopener">'+ckEsc(nameOf(c,r.url))+' ↗</a></div>'+(any?'<button class="b" aria-expanded="'+!!CUR.pop+'" onclick="ccIssues()">Show issues ('+checks().filter(x=>x[0]).length+'/'+checks().length+')</button>':'')+
+  m.innerHTML='<div class="cmb ccw'+(chat?' wide':'')+'" role="dialog" aria-modal="true" aria-label="Suggested content"><div class="cchd"><div class="nm"><a href="'+ckEsc(href)+'" target="_blank" rel="noopener">'+ckEsc(nameOf(c,r.url))+' ↗</a></div>'+(any?'<button class="b" aria-expanded="'+!!CUR.pop+'" onclick="ccIssues()">Show issues ('+checks().filter(x=>x[0]).length+'/'+checks().length+')</button>':'')+(any&&s.changes?'<button class="b" aria-expanded="'+!!CUR.notes+'" onclick="ccNotes()">Review notes'+((s.verify||[]).length?' ('+s.verify.length+' to check)':'')+'</button>':'')+
    '<span class="seg"><button class="'+(orig?'on':'')+'" onclick="ccView(\'old\')">Original</button><button class="'+(orig?'':'on')+'" onclick="ccView(\'new\')">New</button></span><button class="cmx" onclick="ccClose()" aria-label="Close">&#10005;</button></div>'+
    '<div class="ccmain"><div class="ccleft"><div class="ccbody">'+body+'</div><div class="ccfoot"><span class="ccn">'+(v?(d.source=='ai'?'Written by Claude':'Taken from the page text')+' · '+new Date(v.at).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'')+'</span><span class="grow"></span>'+
-   (chat?'<button class="b" onclick="ccPreview()">Preview in page</button>':'')+(d?'<button class="b" onclick="ccCode()">View code</button>':'')+
-   (any&&faqs(s.body).length?'<button class="b" data-c="faqld" onclick="ccCopy(this)">Copy FAQ schema</button>':'')+'<button class="b"'+(busy?' disabled':'')+' onclick="ccAgain()">New draft</button>'+(any?'<button class="b pri" data-c="all" onclick="ccCopy(this)">Copy all</button>':'')+'</div></div>'+(chat?chatPanel():'')+'</div>'+(any&&CUR.pop?issuePop():'')+'</div>';
+   (chat?'<button class="b" onclick="ccScore()">Check SEO</button><button class="b" onclick="ccPreview()">Preview in page</button>':'')+(d?'<button class="b" onclick="ccCode()">View code</button>':'')+
+   (any&&faqs(s.body).length?'<button class="b" data-c="faqld" onclick="ccCopy(this)">Copy FAQ schema</button>':'')+'<button class="b"'+(busy?' disabled':'')+' onclick="ccAgain()">New draft</button>'+(any?'<button class="b pri" data-c="all" onclick="ccCopy(this)">Copy all</button>':'')+'</div></div>'+(chat?chatPanel():'')+'</div>'+(any&&CUR.pop?issuePop():'')+(any&&CUR.notes&&s.changes?notePop():'')+'</div>';
   m.dataset.shown=shown;m.querySelector('.ccbody').scrollTop=top;
   const log=m.querySelector('.cclog');if(log)log.scrollTop=log.scrollHeight;
   if(typing){const i=m.querySelector('#ccin');if(i)i.focus()}

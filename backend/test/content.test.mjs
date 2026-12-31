@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cfg } from '../src/config.js';
-import { readPage, basicSuggestions, pageUrl, suggest, resetContentCache, passages, related, factFilter, liveLinks, save, memoryStore, confirmed, previewHtml } from '../src/content.js';
+import { readPage, basicSuggestions, pageUrl, suggest, resetContentCache, passages, related, factFilter, liveLinks, save, memoryStore, confirmed, previewHtml, mdHtml } from '../src/content.js';
+import { scorePage, withDraft } from '../src/score.js';
 
 cfg.siteUrl = 'https://www.example.test';
 const HTML = `<html><head><title>Torque Wrench</title></head><body><header><p>Menu text that must not count in the page content at all.</p></header>
@@ -135,4 +136,20 @@ test('drafts are saved and reused; a chat request adds an option, a question onl
     assert.deepEqual(await store.paths(), ['/w']);
     assert.equal(asked, 3);
   } finally { globalThis.fetch = real; }
+});
+
+test('the page score follows the crawler rules, repeats exactly, and credits only what the draft adds', () => {
+  const nav = '<header><nav>' + [1, 2, 3, 4, 5, 6].map((i) => `<a href="/p${i}">Page ${i}</a>`).join('') + '</nav></header>';
+  const html = '<html lang="en"><head><title>Facer</title></head><body>' + nav + '<main><h1>Facer</h1><p>Old short text.</p><img src="/a.jpg"></main></body></html>';
+  const url = 'https://www.tritorc.com/facer', now = scorePage(html, url);
+  assert.deepEqual(scorePage(html, url), now);
+  assert.equal(now.chk.links, 0.72); // 6 of 10 links, all named
+  assert.equal(now.chk.meta, 0.3);
+  assert.equal(now.chk.crawl, 0.8); // no canonical
+  const s = { title: 'Tube Facer TFM for Boiler and Exchanger Tubes | TRITORC', description: 'd'.repeat(155), alts: [{ src: '/a.jpg', alt: 'Tube facer' }] };
+  const after = scorePage(withDraft(html, s, mdHtml('# Tube Facer\n\n## What it does\n\nSee the [beveller](/p7).', '')), url);
+  assert.equal(after.chk.meta, 0.9); // the viewport tag is still missing
+  assert.ok(after.chk.content > now.chk.content && after.chk.links > now.chk.links && after.chk.other > now.chk.other);
+  assert.equal(after.chk.schema, 0); // the text brings no structured data
+  assert.ok(!withDraft(html, s, '<p>new</p>').includes('Old short text'));
 });
